@@ -94,7 +94,10 @@ static func _build_system_content(
 					names.append(str(opt.get("name", "")))
 			if current_name.is_empty() and not names.is_empty():
 				current_name = names[0]
-			diff_lines.append("%s：%s（可选：%s）" % [String(key), current_name, "、".join(names)])
+			var display_name := str(cfg.get("name", ""))
+			if display_name.is_empty():
+				display_name = String(key)
+			diff_lines.append("%s：%s（可选：%s）" % [display_name, current_name, "、".join(names)])
 		if not diff_lines.is_empty():
 			sections.append("## 当前差分\n" + "\n".join(diff_lines))
 	
@@ -110,7 +113,7 @@ static func _build_system_content(
 	output_requirements += "你必须严格以 JSON 格式按顺序输出以下字段：\n"
 	output_requirements += "  - `\"mood\"`: <string> 当前情绪的名称，必须是以下之一：%s\n" % mood_list
 	if not diffs_cfg.is_empty():
-		output_requirements += "  - `\"diff\"`: <object，可选> 需要切换差分时输出，键为差分参数名，值为目标差分名称（如 {\"hair\":\"短发\"}）；不需要切换时不要输出该字段\n"
+		output_requirements += "  - `\"diff\"`: <object，可选> 需要切换差分时输出，键为差分名称，值为目标差分名称（如 {\"头发\":\"短发\"}）；不需要切换时不要输出该字段\n"
 	output_requirements += "  - `\"msg\"`: <string> 你要说的话，1-6句话，使用中文标点，禁止使用markdown或换行符\n"
 	sections.append(output_requirements)
 

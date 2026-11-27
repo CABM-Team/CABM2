@@ -662,15 +662,28 @@ func _apply_diff_changes(diff: Dictionary) -> void:
 	var current: Dictionary = (_group_diffs.get(cid, {}) if AppState.is_group_mode() else _current_diffs).duplicate()
 	var changed := false
 	for key in diff:
-		var entry = cfg.get(String(key))
-		if not (entry is Dictionary):
+		var raw := String(key)
+		var pid := ""
+		var entry: Dictionary = {}
+		# 优先按名称匹配（提示词里键为差分名称），兼容按参数名匹配
+		if cfg.has(raw) and cfg[raw] is Dictionary:
+			pid = raw
+			entry = cfg[raw]
+		else:
+			for c in cfg:
+				var e = cfg[c]
+				if e is Dictionary and str(e.get("name", "")) == raw:
+					pid = String(c)
+					entry = e
+					break
+		if pid.is_empty():
 			continue
 		var val := _diff_value_by_name(entry, str(diff[key]))
 		if val == -2147483648:
 			continue
-		if int(current.get(String(key), -2147483648)) != val:
+		if int(current.get(pid, -2147483648)) != val:
 			changed = true
-		current[String(key)] = val
+		current[pid] = val
 	if not changed:
 		return
 	if AppState.is_group_mode():
