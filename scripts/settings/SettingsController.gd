@@ -53,6 +53,7 @@ extends Control
 @onready var fullscreen_toggle: CheckButton  = $MainLayout/TabContainer/窗口/FullscreenRow/FullscreenToggle
 @onready var resolution_select: OptionButton = $MainLayout/TabContainer/窗口/ResolutionRow/ResolutionSelect
 @onready var apply_window_button: Button     = $MainLayout/TabContainer/窗口/ApplyRow/ApplyButton
+@onready var window_hint: Label              = $MainLayout/TabContainer/窗口/Hint
 
 # ── 底部栏 ──
 @onready var save_button: Button         = $MainLayout/BottomBar/SaveButton
@@ -119,6 +120,7 @@ func _load_values() -> void:
 		int(ConfigManager.get_value("window_height"))))
 	fullscreen_toggle.button_pressed = ConfigManager.get_value("window_fullscreen")
 	_on_fullscreen_toggled(fullscreen_toggle.button_pressed)
+	_setup_window_controls_platform()
 
 	chat_key_input.text   = ConfigManager.get_value("chat_api_key")
 	chat_url_input.text   = ConfigManager.get_value("chat_api_base_url")
@@ -195,6 +197,18 @@ func _update_slider_color(value: float) -> void:
 func _on_fullscreen_toggled(enabled: bool) -> void:
 	resolution_select.disabled = enabled
 
+func _is_mobile() -> bool:
+	return OS.get_name() == "Android" or OS.get_name() == "iOS"
+
+## 移动端显示由系统控制，禁用窗口相关设置
+func _setup_window_controls_platform() -> void:
+	if not _is_mobile():
+		return
+	fullscreen_toggle.disabled = true
+	resolution_select.disabled = true
+	apply_window_button.disabled = true
+	window_hint.text = "移动端保持 16:9 画面并自动留边，分辨率与全屏设置不生效。"
+
 # ── 窗口设置：预览 + 5 秒确认 ────────────────────────────────
 
 func _selected_window_settings() -> Dictionary:
@@ -202,6 +216,8 @@ func _selected_window_settings() -> Dictionary:
 	return {"fullscreen": fullscreen_toggle.button_pressed, "w": res.w, "h": res.h}
 
 func _window_settings_changed() -> bool:
+	if _is_mobile():
+		return false
 	var sel := _selected_window_settings()
 	return sel.fullscreen != bool(ConfigManager.get_value("window_fullscreen")) \
 		or sel.w != int(ConfigManager.get_value("window_width")) \

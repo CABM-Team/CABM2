@@ -65,7 +65,19 @@ var defaults := {
 
 func _ready() -> void:
 	_load()
+	_apply_platform_stretch()
 	apply_window_settings()
+
+## 平台显示策略：桌面铺满（expand），移动端保持 16:9 黑边（keep）
+func _apply_platform_stretch() -> void:
+	var win := get_window()
+	if win == null:
+		return
+	win.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP if _is_mobile() \
+		else Window.CONTENT_SCALE_ASPECT_EXPAND
+
+static func _is_mobile() -> bool:
+	return OS.get_name() == "Android" or OS.get_name() == "iOS"
 
 func _load() -> void:
 	_config.load(CONFIG_PATH)  # 首次运行时文件不存在，不写入默认值，保持空白
@@ -93,7 +105,7 @@ func apply_window_settings() -> void:
 
 ## 应用指定的窗口参数，不写入配置
 func apply_window(fullscreen: bool, width: int, height: int) -> void:
-	if OS.get_name() == "Android" or OS.get_name() == "iOS":
+	if _is_mobile():
 		return
 	var win := get_window()
 	if win == null:
