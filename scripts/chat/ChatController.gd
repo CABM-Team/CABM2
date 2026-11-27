@@ -817,7 +817,63 @@ func _last_sentence(text: String) -> String:
 			return s.get("text", "")
 	return text
 
+## 把当前差分状态写入最新一条 AI 消息，形成可按消息回溯的时间线
+func _stamp_diff_snapshot() -> void:
+	var last_idx := -1
+	for i in range(AppState.chat_history.size() - 1, -1, -1):
+		if String(AppState.chat_history[i].get("role", "")) != "system":
+			last_idx = i
+			break
+	if last_idx < 0:
+		return
+	var msg: Dictionary = AppState.chat_history[last_idx]
+	var role := String(msg.get("role", ""))
+	if role == "user":
+		return
+	if AppState.is_group_mode():
+		msg["diffs"] = _group_diffs.get(role, {}).duplicate()
+	else:
+		msg["diffs"] = _current_diffs.duplicate()
+
+## 撤回/截断历史后，按历史中最近的消息快照恢复差分
+func _restore_diffs_from_history() -> void:
+	if AppState.is_group_mode():
+		var restored := {}
+		for i in range(AppState.chat_history.size() - 1, -1, -1):
+			var msg: Dictionary = AppState.chat_history[i]
+			var role := String(msg.get("role", ""))
+			if role == "system" or role == "user" or restored.has(role):
+				continue
+			var snapshot = msg.get("diffs", null)
+			if snapshot is Dictionary:
+				restored[role] = snapshot.duplicate()
+		for cd in AppState.group_characters:
+			var cid := String(cd.get("id", ""))
+			if cid.is_empty():
+				continue
+			var state = restored.get(cid, null)
+			if not (state is Dictionary) or state.is_empty():
+				state = Live2DCharacter.default_differences(cd)
+			_group_diffs[cid] = state
+			ui.apply_live2d_diffs(cd, state)
+	else:
+		var state := {}
+		for i in range(AppState.chat_history.size() - 1, -1, -1):
+			var msg: Dictionary = AppState.chat_history[i]
+			var role := String(msg.get("role", ""))
+			if role == "system" or role == "user":
+				continue
+			var snapshot = msg.get("diffs", null)
+			if snapshot is Dictionary:
+				state = snapshot.duplicate()
+				break
+		if state.is_empty():
+			state = Live2DCharacter.default_differences(AppState.current_character)
+		_current_diffs = state
+		ui.apply_live2d_diffs(AppState.current_character, state)
+
 func _save_history() -> void:
+	_stamp_diff_snapshot()
 	if AppState.is_group_mode():
 		var group_id: String = AppState.current_group.get("id", "")
 		if not group_id.is_empty():
@@ -931,6 +987,7 @@ func _recall_message() -> void:
 	for i in range(target_chat_index):
 		kept.append(AppState.chat_history[i])
 	AppState.chat_history = kept
+	_restore_diffs_from_history()
 	_save_history()
 	AppState.history_updated.emit()
 
