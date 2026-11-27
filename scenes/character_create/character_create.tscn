@@ -363,6 +363,7 @@ anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
+z_index = -200
 color = Color(0.22, 0.22, 0.22, 1)
 
 [node name="PreviewSprite" type="Sprite2D" parent="Scroll/VBox/FormPanel/FormRows/CalibScalePreviewRow/SpritePreviewContainer/SpritePreviewViewport" unique_id=549273615]

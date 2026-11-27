@@ -1,0 +1,11 @@
+[configuration]
+
+entry_symbol = "gd_cubism_library_init"
+compatibility_minimum = 4.3
+
+[libraries]
+
+windows.debug.x86_64 = "bin/libgd_cubism.windows.debug.x86_64.dll"
+windows.release.x86_64 = "bin/libgd_cubism.windows.release.x86_64.dll"
+android.debug.arm64 = "bin/libgd_cubism.android.debug.arm64.so"
+android.release.arm64 = "bin/libgd_cubism.android.release.arm64.so"

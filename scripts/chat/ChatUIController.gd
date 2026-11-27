@@ -86,6 +86,12 @@ var _breath_offset2 := 0.0
 var _displayed_chars: Array[Dictionary] = []
 var _current_speaker_id := ""
 
+# ── Live2D 立绘 ───────────────────────────────────────────────
+# 槽位 0 = character_sprite，1 = character_sprite2
+var _l2d_nodes: Array = [null, null]
+var _l2d_ids: Array = ["", ""]
+var _audio_player: AudioStreamPlayer = null
+
 # ── 等待动画 ──────────────────────────────────────────────────
 var _dots_count := 0
 var _dots_active := false
@@ -125,6 +131,8 @@ func _ready() -> void:
 	option_btn_2.pressed.connect(func(): option_selected.emit(option_btn_2.text))
 	option_btn_3.pressed.connect(func(): option_selected.emit(option_btn_3.text))
 
+	_audio_player = get_parent().get_node_or_null("AudioStreamPlayer") as AudioStreamPlayer
+
 	character_sprite.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	character_sprite2.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR
 	character_sprite2.visible = false
@@ -156,8 +164,8 @@ func _setup_background_nodes() -> void:
 	
 	# 彻底解决覆盖问题：使用 z_index
 	# 背景设为极小值，确保在所有默认 z_index=0 的节点（如角色立绘）之后
-	background.z_index = -10
-	_background_back.z_index = -9 # 过渡层稍微比背景高一点点，但依然是负数
+	background.z_index = -2000
+	_background_back.z_index = -1999 # 过渡层稍微比背景高一点点，但依然是负数
 	
 	# 调整层级顺序（双保险）
 	var parent := background.get_parent()
@@ -216,6 +224,17 @@ func load_sprite(sprite: Sprite2D, char_data: Dictionary, mood: String) -> void:
 	var char_id: String = char_data.get("id", "")
 	if char_id.is_empty():
 		return
+	var slot := _slot_for_sprite(sprite)
+	if Live2DCharacter.uses_live2d(char_data) and Live2DCharacter.is_available():
+		sprite.visible = false
+		var node := _ensure_live2d(slot, char_data)
+		if node != null:
+			node.set_mood(int(mood) if not mood.is_empty() else 0)
+			return
+		# Live2D 不可用时回退普通立绘
+		sprite.visible = true
+	# 该槽位不再是 Live2D 角色，清理旧节点
+	_remove_live2d(slot)
 	var candidates: Array[String] = []
 	if not mood.is_empty():
 		candidates.append(mood + ".png")
@@ -225,6 +244,54 @@ func load_sprite(sprite: Sprite2D, char_data: Dictionary, mood: String) -> void:
 		if not path.is_empty():
 			sprite.texture = _load_image_texture(path)
 			return
+
+func _slot_for_sprite(sprite: Sprite2D) -> int:
+	return 1 if sprite == character_sprite2 else 0
+
+func _live2d_x_for_slot(slot: int) -> float:
+	if not AppState.is_group_mode():
+		return 880.0
+	return 550.0 if slot == 0 else 1150.0
+
+## 确保槽位上的 Live2D 节点与角色一致
+func _ensure_live2d(slot: int, char_data: Dictionary) -> Live2DCharacter:
+	var cid := String(char_data.get("id", ""))
+	var current = _l2d_nodes[slot]
+	if current != null and is_instance_valid(current) and String(_l2d_ids[slot]) == cid:
+		_apply_live2d_placement(slot, char_data)
+		return current
+	_remove_live2d(slot)
+	var node := Live2DCharacter.new()
+	node.name = "Live2DSprite%d" % slot
+	# 置于背景之上、UI 之下（Live2D 内部子节点 z 为绘制顺序，需要整体负偏移）
+	node.z_index = -100
+	$"..".add_child(node)
+	if not node.load_character(char_data):
+		node.queue_free()
+		return null
+	_l2d_nodes[slot] = node
+	_l2d_ids[slot] = cid
+	_apply_live2d_placement(slot, char_data)
+	return node
+
+func _apply_live2d_placement(slot: int, char_data: Dictionary) -> void:
+	var node = _l2d_nodes[slot]
+	if node == null or not is_instance_valid(node):
+		return
+	var scale_rate: float = char_data.get("scale_rate", 100) / 100.0
+	var bottom_y: float = 1080.0 + char_data.get("calib", 0)
+	node.apply_placement(_live2d_x_for_slot(slot), bottom_y, scale_rate)
+
+func _remove_live2d(slot: int) -> void:
+	var node = _l2d_nodes[slot]
+	if node != null and is_instance_valid(node):
+		node.queue_free()
+	_l2d_nodes[slot] = null
+	_l2d_ids[slot] = ""
+
+func _remove_all_live2d() -> void:
+	_remove_live2d(0)
+	_remove_live2d(1)
 
 func setup_single_character(char_data: Dictionary) -> void:
 	var name_str: String = char_data.get("name", "未知角色")
@@ -238,6 +305,7 @@ func setup_single_character(char_data: Dictionary) -> void:
 	character_sprite.scale = Vector2(scale_rate, scale_rate)
 	character_sprite.position.y = 1080 + char_data.get("calib", 0)
 	character_sprite2.visible = false
+	_remove_live2d(1)
 
 func setup_group_header(group_data: Dictionary) -> void:
 	character_name_label.text = group_data.get("name", "群聊")
@@ -257,6 +325,7 @@ func refresh_sprites(displayed_chars: Array[Dictionary]) -> void:
 	if _displayed_chars.size() == 0:
 		character_sprite.visible = false
 		character_sprite2.visible = false
+		_remove_all_live2d()
 		return
 
 	var c0 := _displayed_chars[0]
@@ -291,6 +360,7 @@ func refresh_sprites(displayed_chars: Array[Dictionary]) -> void:
 			load_sprite(character_sprite2, c1, "")
 	else:
 		character_sprite2.visible = false
+		_remove_live2d(1)
 	set_active_speaker("")
 
 func set_active_speaker(speaker_id: String) -> void:
@@ -307,15 +377,55 @@ func set_active_speaker(speaker_id: String) -> void:
 		_tween_modulate(character_sprite2, normal)
 		character_sprite.z_index = Z_INACTIVE
 		character_sprite2.z_index = Z_INACTIVE
+		_set_live2d_tint(0, normal)
+		_set_live2d_tint(1, normal)
 		return
 	if _displayed_chars.size() >= 1:
 		var is_active0: bool = _displayed_chars[0].get("id", "") == speaker_id
 		_tween_modulate(character_sprite, normal if is_active0 else gray)
 		character_sprite.z_index = Z_ACTIVE if is_active0 else Z_INACTIVE
+		_set_live2d_tint(0, normal if is_active0 else gray)
 	if _displayed_chars.size() >= 2:
 		var is_active1: bool = _displayed_chars[1].get("id", "") == speaker_id
 		_tween_modulate(character_sprite2, normal if is_active1 else gray)
 		character_sprite2.z_index = Z_ACTIVE if is_active1 else Z_INACTIVE
+		_set_live2d_tint(1, normal if is_active1 else gray)
+
+func _set_live2d_tint(slot: int, color: Color) -> void:
+	var node = _l2d_nodes[slot]
+	if node != null and is_instance_valid(node):
+		node.set_tint(color)
+
+# ── 语音口型同步 ──────────────────────────────────────────────
+func _update_lip_sync(delta: float) -> void:
+	var speaking: bool = _audio_player != null and _audio_player.playing
+	var amplitude := 0.0
+	if speaking:
+		var bus_name := _audio_player.bus
+		if bus_name.is_empty():
+			bus_name = "Master"
+		var bus_idx := AudioServer.get_bus_index(bus_name)
+		if bus_idx >= 0:
+			var db := AudioServer.get_bus_peak_volume_left_db(bus_idx, 0)
+			if db < -80.0:
+				# 音频设备不可用（Dummy 驱动）时退化为基于时间的口型起伏
+				amplitude = 0.35 + 0.3 * absf(sin(Time.get_ticks_msec() / 120.0))
+			else:
+				# -45dB 以下视为静音，0dB 为最大
+				amplitude = 0.0 if db < -45.0 else clampf((db + 45.0) / 45.0, 0.0, 1.0)
+	for i in 2:
+		var node = _l2d_nodes[i]
+		if node == null or not is_instance_valid(node):
+			continue
+		if not node.has_lip_sync():
+			continue
+		var is_speaker := true
+		if AppState.is_group_mode():
+			is_speaker = String(_l2d_ids[i]) == _current_speaker_id
+		if speaking and is_speaker:
+			node.update_lip_sync(delta, amplitude)
+		elif node.is_lip_active():
+			node.stop_lip_sync()
 
 func _tween_modulate(sprite: Sprite2D, target: Color) -> void:
 	var tw := create_tween()
@@ -871,10 +981,18 @@ func start_breath_animation() -> void:
 	_breath_offset2 = randf_range(0.8, 2.4)
 
 func _process(delta: float) -> void:
+	var has_l2d := false
+	for i in 2:
+		var node = _l2d_nodes[i]
+		if node != null and is_instance_valid(node):
+			has_l2d = true
+			node.update_gaze(get_viewport().get_mouse_position())
+	_update_lip_sync(delta)
 	if not _breath_active:
 		return
 	_breath_time += delta
-	character_sprite.scale.y = _base_scale + 0.003 * sin(_breath_time * PI / 2.0)
+	if not has_l2d:
+		character_sprite.scale.y = _base_scale + 0.003 * sin(_breath_time * PI / 2.0)
 	if character_sprite2.visible:
 		character_sprite2.scale.y = _base_scale2 + 0.003 * sin(_breath_time * PI / 2.0 + _breath_offset2)
 

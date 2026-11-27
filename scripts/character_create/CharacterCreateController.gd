@@ -25,6 +25,20 @@ var _id_regex := RegEx.new()
 # 立绘行数据：[{ "name": String, "file": String }]  file 为 draft 目录内路径或空
 var _mood_rows: Array[Dictionary] = []
 
+# ── 立绘模式 / Live2D ─────────────────────────────────────────
+# "sprite" = 普通立绘，"live2d" = Live2D 模型
+var _render_mode := "sprite"
+var _l2d_model := ""             # 相对 _work_dir 的 model3.json 路径
+var _l2d_default_motion := ""    # 相对 _work_dir 的默认动作 .motion3.json
+var _l2d_expressions: Array = [] # 与 _mood_rows 对齐，元素为相对路径或空
+var _l2d_info := { "motions": [], "expressions": [] }
+var _l2d_preview: Node2D = null
+var _l2d_ui: VBoxContainer = null
+var _l2d_mode_option: OptionButton = null
+var _l2d_model_label: Label = null
+var _l2d_motion_label: Label = null
+var _l2d_cfg: VBoxContainer = null
+
 # 当前颜色
 var _current_color := Color.WHITE
 
@@ -91,6 +105,7 @@ func _ready() -> void:
 	add_child(confirm_dialog)
 	_init_default_moods()
 	_connect_signals()
+	_build_live2d_section()
 	_load_draft()
 
 	if _is_edit_mode:
@@ -101,17 +116,9 @@ func _prepare_edit_dir(char_id: String) -> void:
 	# 删除旧的 edit 目录
 	_delete_dir_recursive(EDIT_DIR.trim_suffix("/"))
 	DirAccess.make_dir_recursive_absolute(EDIT_DIR)
-	# 从角色目录复制内容
+	# 从角色目录复制内容（包含 Live2D 子目录）
 	var src_dir := DEST_BASE + char_id + "/"
-	var dir := DirAccess.open(src_dir)
-	if dir == null:
-		return
-	dir.list_dir_begin()
-	var fname := dir.get_next()
-	while fname != "":
-		if not dir.current_is_dir() and not fname.begins_with("."):
-			_copy_file(src_dir + fname, EDIT_DIR + fname)
-		fname = dir.get_next()
+	Live2DModelUtil.copy_dir(src_dir, EDIT_DIR)
 
 func _delete_dir_recursive(path: String) -> void:
 	var dir := DirAccess.open(path)
@@ -156,13 +163,250 @@ func _connect_signals() -> void:
 	calib_input.value_changed.connect(func(_v): _update_preview())
 	scale_input.value_changed.connect(func(_v): _update_preview())
 
+# ── Live2D 区域 ───────────────────────────────────────────────
+func _build_live2d_section() -> void:
+	var form_rows := $Scroll/VBox/FormPanel/FormRows
+	var anchor := form_rows.get_node_or_null("MoodSectionLabel")
+	_l2d_ui = VBoxContainer.new()
+	_l2d_ui.name = "Live2DSection"
+	_l2d_ui.add_theme_constant_override("separation", 10)
+	form_rows.add_child(_l2d_ui)
+	if anchor:
+		form_rows.move_child(_l2d_ui, anchor.get_index())
+
+	var mode_row := HBoxContainer.new()
+	mode_row.add_theme_constant_override("separation", 20)
+	mode_row.add_child(_make_form_label("立绘模式"))
+	_l2d_mode_option = OptionButton.new()
+	_l2d_mode_option.custom_minimum_size = Vector2(320, 44)
+	_l2d_mode_option.add_theme_font_size_override("font_size", 24)
+	_l2d_mode_option.add_item("普通立绘")
+	_l2d_mode_option.add_item("Live2D")
+	_l2d_mode_option.item_selected.connect(_on_render_mode_changed)
+	mode_row.add_child(_l2d_mode_option)
+	_l2d_ui.add_child(mode_row)
+
+	_l2d_cfg = VBoxContainer.new()
+	_l2d_cfg.name = "Live2DConfig"
+	_l2d_cfg.add_theme_constant_override("separation", 8)
+	_l2d_ui.add_child(_l2d_cfg)
+
+	var model_row := HBoxContainer.new()
+	model_row.add_theme_constant_override("separation", 20)
+	model_row.add_child(_make_form_label("模型文件"))
+	var model_btn := Button.new()
+	model_btn.text = "上传 Live2D"
+	model_btn.custom_minimum_size = Vector2(220, 44)
+	model_btn.add_theme_font_size_override("font_size", 24)
+	model_btn.pressed.connect(_on_l2d_model_btn_pressed)
+	model_row.add_child(model_btn)
+	_l2d_model_label = Label.new()
+	_l2d_model_label.text = "未上传"
+	_l2d_model_label.add_theme_font_size_override("font_size", 22)
+	_l2d_model_label.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	_l2d_model_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	model_row.add_child(_l2d_model_label)
+	_l2d_cfg.add_child(model_row)
+
+	var motion_row := HBoxContainer.new()
+	motion_row.add_theme_constant_override("separation", 20)
+	motion_row.add_child(_make_form_label("默认动作"))
+	var motion_btn := Button.new()
+	motion_btn.text = "上传 .motion3.json"
+	motion_btn.custom_minimum_size = Vector2(220, 44)
+	motion_btn.add_theme_font_size_override("font_size", 24)
+	motion_btn.pressed.connect(_on_l2d_motion_btn_pressed)
+	motion_row.add_child(motion_btn)
+	_l2d_motion_label = Label.new()
+	_l2d_motion_label.text = "未上传（使用模型自带动作）"
+	_l2d_motion_label.add_theme_font_size_override("font_size", 22)
+	_l2d_motion_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	motion_row.add_child(_l2d_motion_label)
+	_l2d_cfg.add_child(motion_row)
+
+	var hint := Label.new()
+	hint.text = "支持 .zip 压缩包（自动填充动作与表情）、.model3.json、.moc3。表情立绘栏改为上传 .exp3.json，可不填。"
+	hint.add_theme_font_size_override("font_size", 20)
+	hint.add_theme_color_override("font_color", Color(0.7, 0.7, 0.8))
+	hint.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+	_l2d_cfg.add_child(hint)
+
+	_refresh_l2d_ui()
+
+func _make_form_label(text: String) -> Label:
+	var lbl := Label.new()
+	lbl.text = text
+	lbl.custom_minimum_size = Vector2(180, 0)
+	lbl.add_theme_font_size_override("font_size", 26)
+	lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	return lbl
+
+func _on_render_mode_changed(index: int) -> void:
+	_render_mode = "live2d" if index == 1 else "sprite"
+	_refresh_l2d_ui()
+	_rebuild_mood_table()
+	_preview_load_model()
+	_update_preview()
+	_save_draft_json()
+
+func _refresh_l2d_ui() -> void:
+	var is_l2d := _render_mode == "live2d"
+	if _l2d_mode_option:
+		_l2d_mode_option.selected = 1 if is_l2d else 0
+	if _l2d_cfg:
+		_l2d_cfg.visible = is_l2d
+	if _l2d_model_label:
+		_l2d_model_label.text = _l2d_model.get_file() if not _l2d_model.is_empty() else "未上传"
+	if _l2d_motion_label:
+		_l2d_motion_label.text = _l2d_default_motion.get_file() if not _l2d_default_motion.is_empty() else "未上传（使用模型自带动作）"
+
+func _l2d_model_abs() -> String:
+	if _l2d_model.is_empty():
+		return ""
+	return _work_dir + _l2d_model
+
+func _on_l2d_model_btn_pressed() -> void:
+	AndroidPermissions.request_for_file_pick(func(granted: bool):
+		if not granted:
+			_show_toast("需要存储权限才能选择文件")
+			return
+		_file_dialog_purpose = "live2d"
+		file_dialog.filters = ["*.zip,*.model3.json,*.moc3 ; Live2D 文件"]
+		file_dialog.use_native_dialog = true
+		file_dialog.popup_centered(Vector2i(900, 700))
+	)
+
+func _on_l2d_motion_btn_pressed() -> void:
+	if _l2d_model.is_empty():
+		_show_toast("请先上传 Live2D 模型")
+		return
+	AndroidPermissions.request_for_file_pick(func(granted: bool):
+		if not granted:
+			_show_toast("需要存储权限才能选择文件")
+			return
+		_file_dialog_purpose = "l2d_motion"
+		file_dialog.filters = ["*.motion3.json ; 动作文件"]
+		file_dialog.use_native_dialog = true
+		file_dialog.popup_centered(Vector2i(900, 700))
+	)
+
+func _on_l2d_expression_btn_pressed(idx: int) -> void:
+	if _l2d_model.is_empty():
+		_show_toast("请先上传 Live2D 模型")
+		return
+	AndroidPermissions.request_for_file_pick(func(granted: bool):
+		if not granted:
+			_show_toast("需要存储权限才能选择文件")
+			return
+		_file_dialog_purpose = "l2d_exp_%d" % idx
+		file_dialog.filters = ["*.exp3.json ; 表情文件"]
+		file_dialog.use_native_dialog = true
+		file_dialog.popup_centered(Vector2i(900, 700))
+	)
+
+func _handle_l2d_model_file(path: String) -> void:
+	# 覆盖导入前清空旧的 Live2D 资源
+	Live2DModelUtil.clear_live2d_dir(_work_dir)
+	_l2d_model = ""
+	_l2d_default_motion = ""
+	_l2d_expressions.clear()
+	_l2d_info = { "motions": [], "expressions": [] }
+	var res := Live2DModelUtil.import_bundle(path, _work_dir)
+	if not res.get("ok", false):
+		_show_toast(String(res.get("message", "Live2D 导入失败")))
+		_refresh_l2d_ui()
+		return
+	_l2d_model = String(res.get("model", ""))
+	_l2d_info = res.get("info", { "motions": [], "expressions": [] })
+	_auto_fill_l2d(true)
+	_refresh_l2d_ui()
+	_rebuild_mood_table()
+	_preview_load_model()
+	_update_preview()
+	_save_draft_json()
+	_show_toast("Live2D 模型已加载")
+
+## 自动填充默认动作与表情（覆盖已有为空/全部）
+func _auto_fill_l2d(fill_all: bool) -> void:
+	var motions: Array = _l2d_info.get("motions", [])
+	if not motions.is_empty():
+		_l2d_default_motion = _rel_to_work(String(motions[0].get("file", "")))
+	var exps: Array = _l2d_info.get("expressions", [])
+	if exps.is_empty():
+		return
+	if _l2d_expressions.size() != _mood_rows.size():
+		_l2d_expressions.resize(_mood_rows.size())
+	var used: Array[int] = []
+	for i in _mood_rows.size():
+		if not fill_all and not String(_l2d_expressions[i]).is_empty():
+			continue
+		var mood_name := String(_mood_rows[i]["name"]).to_lower()
+		var picked := -1
+		for j in exps.size():
+			if used.has(j):
+				continue
+			var exp_name := String(exps[j].get("name", "")).to_lower()
+			if not mood_name.is_empty() and (exp_name.contains(mood_name) or mood_name.contains(exp_name)):
+				picked = j
+				break
+		if picked < 0:
+			for j in exps.size():
+				if not used.has(j):
+					picked = j
+					break
+		if picked >= 0:
+			used.append(picked)
+			_l2d_expressions[i] = _rel_to_work(String(exps[picked].get("file", "")))
+		else:
+			_l2d_expressions[i] = ""
+
+func _rel_to_work(abs_path: String) -> String:
+	if abs_path.is_empty():
+		return ""
+	var base := _work_dir.trim_suffix("/") + "/"
+	if abs_path.begins_with(base):
+		return abs_path.substr(base.length())
+	return abs_path
+
+func _handle_l2d_motion_file(path: String) -> void:
+	var model_abs := _l2d_model_abs()
+	if model_abs.is_empty():
+		return
+	var rel := Live2DModelUtil.install_default_motion(path, model_abs, _work_dir)
+	if rel.is_empty():
+		_show_toast("动作文件读取失败")
+		return
+	_l2d_default_motion = rel
+	_refresh_l2d_ui()
+	_preview_load_model()
+	_save_draft_json()
+
+func _handle_l2d_expression_file(path: String, idx: int) -> void:
+	var model_abs := _l2d_model_abs()
+	if model_abs.is_empty():
+		return
+	var rel := Live2DModelUtil.install_expression(path, model_abs, idx + 1, _work_dir)
+	if rel.is_empty():
+		_show_toast("表情文件读取失败")
+		return
+	while _l2d_expressions.size() <= idx:
+		_l2d_expressions.append("")
+	_l2d_expressions[idx] = rel
+	_rebuild_mood_table()
+	_preview_load_model()
+	_save_draft_json()
+
 # ── 立绘表格 ──────────────────────────────────────────────────
 func _rebuild_mood_table() -> void:
 	for child in mood_table.get_children():
 		child.queue_free()
+	var is_l2d := _render_mode == "live2d"
 	var header := HBoxContainer.new()
 	header.add_theme_constant_override("separation", 8)
-	for col in [["  序号", 150], ["表情名", 260], ["立绘", 240], ["操作", 120]]:
+	var cols := [["  序号", 150], ["表情名", 260], ["表情文件(.exp3.json)", 340], ["操作", 120]]
+	if not is_l2d:
+		cols = [["  序号", 150], ["表情名", 260], ["立绘", 240], ["操作", 120]]
+	for col in cols:
 		var lbl := Label.new()
 		lbl.text = col[0]
 		lbl.custom_minimum_size.x = col[1]
@@ -191,25 +435,46 @@ func _make_mood_row(idx: int) -> HBoxContainer:
 	name_edit.text_changed.connect(func(t): _mood_rows[idx]["name"] = t; _save_draft_json())
 	row.add_child(name_edit)
 
-	var img_hbox := HBoxContainer.new()
-	img_hbox.custom_minimum_size.x = 160
-	img_hbox.add_theme_constant_override("separation", 8)
-	var preview := TextureRect.new()
-	preview.name = "Preview"
-	preview.custom_minimum_size = Vector2(120, 80)
-	preview.expand_mode = TextureRect.EXPAND_FIT_WIDTH_PROPORTIONAL
-	preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	var file_path: String = _mood_rows[idx]["file"]
-	if not file_path.is_empty() and FileAccess.file_exists(file_path):
-		preview.texture = _load_texture(file_path)
-	img_hbox.add_child(preview)
-	var upload_btn := Button.new()
-	upload_btn.text = "上传立绘"
-	upload_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	upload_btn.add_theme_font_size_override("font_size", 26)
-	upload_btn.pressed.connect(func(): _on_mood_image_btn_pressed(idx))
-	img_hbox.add_child(upload_btn)
-	row.add_child(img_hbox)
+	if _render_mode == "live2d":
+		var exp_hbox := HBoxContainer.new()
+		exp_hbox.custom_minimum_size.x = 300
+		exp_hbox.add_theme_constant_override("separation", 8)
+		var exp_label := Label.new()
+		var exp_rel: String = ""
+		if idx < _l2d_expressions.size():
+			exp_rel = String(_l2d_expressions[idx])
+		exp_label.text = exp_rel.get_file() if not exp_rel.is_empty() else "默认"
+		exp_label.custom_minimum_size = Vector2(150, 0)
+		exp_label.add_theme_font_size_override("font_size", 22)
+		exp_label.autowrap_mode = TextServer.AUTOWRAP_ARBITRARY
+		exp_hbox.add_child(exp_label)
+		var exp_btn := Button.new()
+		exp_btn.text = "上传表情"
+		exp_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		exp_btn.add_theme_font_size_override("font_size", 24)
+		exp_btn.pressed.connect(func(): _on_l2d_expression_btn_pressed(idx))
+		exp_hbox.add_child(exp_btn)
+		row.add_child(exp_hbox)
+	else:
+		var img_hbox := HBoxContainer.new()
+		img_hbox.custom_minimum_size.x = 160
+		img_hbox.add_theme_constant_override("separation", 8)
+		var preview := TextureRect.new()
+		preview.name = "Preview"
+		preview.custom_minimum_size = Vector2(120, 80)
+		preview.expand_mode = TextureRect.EXPAND_FIT_WIDTH_PROPORTIONAL
+		preview.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		var file_path: String = _mood_rows[idx]["file"]
+		if not file_path.is_empty() and FileAccess.file_exists(file_path):
+			preview.texture = _load_texture(file_path)
+		img_hbox.add_child(preview)
+		var upload_btn := Button.new()
+		upload_btn.text = "上传立绘"
+		upload_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		upload_btn.add_theme_font_size_override("font_size", 26)
+		upload_btn.pressed.connect(func(): _on_mood_image_btn_pressed(idx))
+		img_hbox.add_child(upload_btn)
+		row.add_child(img_hbox)
 
 	row.add_child(VSeparator.new())
 	var op_box := HBoxContainer.new()
@@ -226,6 +491,8 @@ func _make_mood_row(idx: int) -> HBoxContainer:
 
 func _on_add_mood_pressed() -> void:
 	_mood_rows.append({"name": "", "file": ""})
+	if _render_mode == "live2d":
+		_l2d_expressions.append("")
 	_rebuild_mood_table()
 	_save_draft_json()
 
@@ -238,6 +505,8 @@ func _on_mood_delete(idx: int) -> void:
 	if FileAccess.file_exists(del_path):
 		DirAccess.open(_work_dir).remove("%d.png" % (idx + 1))
 	_mood_rows.remove_at(idx)
+	if idx < _l2d_expressions.size():
+		_l2d_expressions.remove_at(idx)
 	# 把后续图片依次前移重命名（idx+2 -> idx+1, idx+3 -> idx+2, ...）
 	var dir := DirAccess.open(_work_dir)
 	for i in range(idx + 1, _mood_rows.size() + 1):
@@ -287,6 +556,13 @@ func _on_ref_audio_btn_pressed() -> void:
 func _on_file_selected(path: String) -> void:
 	if _file_dialog_purpose == "avatar":
 		_handle_avatar_file(path)
+	elif _file_dialog_purpose == "live2d":
+		_handle_l2d_model_file(path)
+	elif _file_dialog_purpose == "l2d_motion":
+		_handle_l2d_motion_file(path)
+	elif _file_dialog_purpose.begins_with("l2d_exp_"):
+		var exp_idx := int(_file_dialog_purpose.substr(8))
+		_handle_l2d_expression_file(path, exp_idx)
 	elif _file_dialog_purpose.begins_with("mood_"):
 		var idx := int(_file_dialog_purpose.substr(5))
 		_handle_mood_file(path, idx)
@@ -397,8 +673,7 @@ func _validate_id() -> bool:
 	return true
 
 # ── 暂存（只写 JSON，文件已在 draft 目录） ────────────────────
-func _save_draft_json() -> void:
-	var char_id := id_input.text.strip_edges()
+func _build_char_json(char_id: String) -> Dictionary:
 	var mood_names: Array = []
 	for m in _mood_rows:
 		mood_names.append(m["name"])
@@ -415,6 +690,16 @@ func _save_draft_json() -> void:
 		"moods": mood_names,
 		"language": language_option.get_item_text(language_option.selected),
 	}
+	if _render_mode == "live2d":
+		data["live2d"] = {
+			"model": _l2d_model,
+			"default_motion": _l2d_default_motion,
+			"expressions": _l2d_expressions.duplicate(),
+		}
+	return data
+
+func _save_draft_json() -> void:
+	var data := _build_char_json(id_input.text.strip_edges())
 	var f := FileAccess.open(_work_dir + "draft.json", FileAccess.WRITE)
 	if f:
 		f.store_string(JSON.stringify(data, "\t"))
@@ -496,6 +781,30 @@ func _load_draft() -> void:
 				"file": mood_file if FileAccess.file_exists(mood_file) else ""
 			})
 		_rebuild_mood_table()
+
+	# 恢复 Live2D 配置（旧角色没有该字段，自动按普通立绘处理）
+	var l2d = data.get("live2d", null)
+	_l2d_model = ""
+	_l2d_default_motion = ""
+	_l2d_expressions.clear()
+	_l2d_info = { "motions": [], "expressions": [] }
+	_render_mode = "sprite"
+	if l2d is Dictionary and not String(l2d.get("model", "")).is_empty():
+		_render_mode = "live2d"
+		_l2d_model = String(l2d.get("model", ""))
+		_l2d_default_motion = String(l2d.get("default_motion", ""))
+		var exps = l2d.get("expressions", [])
+		if exps is Array:
+			for e in exps:
+				_l2d_expressions.append(String(e))
+		while _l2d_expressions.size() < _mood_rows.size():
+			_l2d_expressions.append("")
+		var model_abs := _l2d_model_abs()
+		if FileAccess.file_exists(model_abs):
+			_l2d_info = Live2DModelUtil.read_model_info(model_abs)
+		_refresh_l2d_ui()
+		_rebuild_mood_table()
+		_preview_load_model()
 	_update_preview()
 
 # ── 重置 ──────────────────────────────────────────────────────
@@ -541,6 +850,15 @@ func _do_reset() -> void:
 	avatar_preview.texture = null
 	ref_audio_label.text = "未选择"
 	_init_default_moods()
+	# 重置 Live2D 状态
+	_render_mode = "sprite"
+	_l2d_model = ""
+	_l2d_default_motion = ""
+	_l2d_expressions.clear()
+	_l2d_info = { "motions": [], "expressions": [] }
+	Live2DModelUtil.clear_live2d_dir(_work_dir)
+	_refresh_l2d_ui()
+	_update_preview()
 	# 清空工作目录
 	var dir := DirAccess.open(_work_dir)
 	if dir:
@@ -578,6 +896,13 @@ func _validate_all() -> bool:
 	if _mood_rows.is_empty():
 		_show_toast("至少需要一行立绘")
 		return false
+	if _render_mode == "live2d":
+		if _l2d_model.is_empty() or not FileAccess.file_exists(_l2d_model_abs()):
+			_show_toast("请上传 Live2D 模型")
+			return false
+		if not Live2DCharacter.is_available():
+			_show_toast("当前设备不支持 Live2D 渲染")
+			return false
 	var has_ref_audio := false
 	for ext in ["wav", "mp3", "ogg"]:
 		if FileAccess.file_exists(_work_dir + "ref." + ext):
@@ -591,23 +916,14 @@ func _validate_all() -> bool:
 func _do_create() -> void:
 	var char_id: String = id_input.text.strip_edges()
 
+	# Live2D：把默认动作与表情写入 model3.json
+	if _render_mode == "live2d":
+		var model_abs := _l2d_model_abs()
+		if not model_abs.is_empty() and FileAccess.file_exists(model_abs):
+			Live2DModelUtil.patch_model(model_abs, _work_dir, _l2d_default_motion, _l2d_expressions)
+
 	# 写最终 JSON（用真实 id 命名）
-	var mood_names: Array = []
-	for m in _mood_rows:
-		mood_names.append(m["name"])
-	var json_data := {
-		"id": char_id,
-		"name": name_input.text.strip_edges(),
-		"name_en": name_en_input.text.strip_edges(),
-		"color": "#" + _current_color.to_html(false),
-		"description": desc_input.text.strip_edges(),
-		"prompt": prompt_input.text.strip_edges(),
-		"welcome": welcome_input.text.strip_edges(),
-		"calib": int(calib_input.value),
-		"scale_rate": int(scale_input.value),
-		"moods": mood_names,
-		"language": language_option.get_item_text(language_option.selected),
-	}
+	var json_data := _build_char_json(char_id)
 	var jf := FileAccess.open(_work_dir + char_id + ".json", FileAccess.WRITE)
 	if jf:
 		jf.store_string(JSON.stringify(json_data, "\t"))
@@ -624,14 +940,7 @@ func _do_create() -> void:
 		# 编辑模式：删除原角色文件夹，把 edit 目录内容复制过去
 		_delete_dir_recursive(dest_dir)
 		DirAccess.make_dir_recursive_absolute(dest_dir + "/")
-		var src_dir := DirAccess.open(_work_dir)
-		if src_dir:
-			src_dir.list_dir_begin()
-			var fname := src_dir.get_next()
-			while fname != "":
-				if not src_dir.current_is_dir() and not fname.begins_with("."):
-					_copy_file(_work_dir + fname, dest_dir + "/" + fname)
-				fname = src_dir.get_next()
+		Live2DModelUtil.copy_dir(_work_dir, dest_dir + "/")
 		# 清空 edit 目录
 		_delete_dir_recursive(EDIT_DIR.trim_suffix("/"))
 		DirAccess.make_dir_recursive_absolute(EDIT_DIR)
@@ -666,6 +975,18 @@ func _update_preview() -> void:
 	var actual_y: float = 1080.0 + calib_input.value + (OFFSET_Y * scale_rate)
 	# 转换到预览坐标(你问我这个20是哪来的？不知道，但是加上就对了)
 	preview_sprite.position.y = 20 + actual_y * PREVIEW_SCALE
+
+	# Live2D 预览优先
+	if _render_mode == "live2d" and _l2d_model_preview_ready():
+		preview_sprite.texture = null
+		preview_sprite.visible = false
+		if _l2d_preview:
+			var bottom_y := (1080.0 + calib_input.value) * PREVIEW_SCALE
+			_l2d_preview.call("apply_placement", 176.0, bottom_y, scale_rate, PREVIEW_SCALE)
+		return
+	preview_sprite.visible = true
+	_clear_l2d_preview()
+
 	# 加载纹理
 	var first_file := ""
 	if not _mood_rows.is_empty():
@@ -674,6 +995,42 @@ func _update_preview() -> void:
 		preview_sprite.texture = _load_texture(first_file)
 	else:
 		preview_sprite.texture = null
+
+func _l2d_model_preview_ready() -> bool:
+	return _l2d_preview != null and is_instance_valid(_l2d_preview)
+
+func _preview_load_model() -> void:
+	_clear_l2d_preview()
+	if _render_mode != "live2d":
+		return
+	if _l2d_model.is_empty() or not FileAccess.file_exists(_l2d_model_abs()):
+		return
+	if not Live2DCharacter.is_available():
+		return
+	var preview_viewport := preview_sprite.get_parent()
+	if preview_viewport == null:
+		return
+	var l2d := Live2DCharacter.new()
+	if l2d == null:
+		return
+	l2d.z_index = -100
+	_l2d_preview = l2d
+	preview_viewport.add_child(l2d)
+	var data := { "id": id_input.text.strip_edges(), "live2d": {
+		"model": _l2d_model_abs(),
+		"default_motion": _work_dir + _l2d_default_motion if not _l2d_default_motion.is_empty() else "",
+		"expressions": _l2d_expressions.duplicate(),
+	} }
+	if not l2d.call("load_character", data):
+		_clear_l2d_preview()
+		return
+	l2d.call("set_mood", 1)
+	_update_preview()
+
+func _clear_l2d_preview() -> void:
+	if _l2d_preview != null and is_instance_valid(_l2d_preview):
+		_l2d_preview.queue_free()
+	_l2d_preview = null
 
 
 func _copy_file(src: String, dst: String) -> void:
