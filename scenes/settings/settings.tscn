@@ -671,30 +671,30 @@ text = "── 窗口显示 ──"
 layout_mode = 2
 theme_override_constants/separation = 16
 
-[node name="LabelFullscreen" type="Label" parent="MainLayout/TabContainer/窗口/FullscreenRow" unique_id=3019405971]
+[node name="LabelFullscreen" type="Label" parent="MainLayout/TabContainer/窗口/FullscreenRow" unique_id=-1275561325]
 layout_mode = 2
 theme_override_font_sizes/font_size = 35
 text = "全屏显示"
 
-[node name="FullscreenToggle" type="CheckButton" parent="MainLayout/TabContainer/窗口/FullscreenRow" unique_id=4019507081]
+[node name="FullscreenToggle" type="CheckButton" parent="MainLayout/TabContainer/窗口/FullscreenRow" unique_id=-275460215]
 layout_mode = 2
 theme_override_font_sizes/font_size = 35
 
-[node name="ResolutionRow" type="HBoxContainer" parent="MainLayout/TabContainer/窗口" unique_id=5019608191]
+[node name="ResolutionRow" type="HBoxContainer" parent="MainLayout/TabContainer/窗口" unique_id=724640895]
 layout_mode = 2
 theme_override_constants/separation = 16
 
-[node name="LabelResolution" type="Label" parent="MainLayout/TabContainer/窗口/ResolutionRow" unique_id=6019709301]
+[node name="LabelResolution" type="Label" parent="MainLayout/TabContainer/窗口/ResolutionRow" unique_id=1724742005]
 layout_mode = 2
 theme_override_font_sizes/font_size = 35
 text = "分辨率（比例）"
 
-[node name="ResolutionSelect" type="OptionButton" parent="MainLayout/TabContainer/窗口/ResolutionRow" unique_id=7019810411]
+[node name="ResolutionSelect" type="OptionButton" parent="MainLayout/TabContainer/窗口/ResolutionRow" unique_id=-1570124181]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 35
 
-[node name="ApplyRow" type="HBoxContainer" parent="MainLayout/TabContainer/窗口" unique_id=9019032631]
+[node name="ApplyRow" type="HBoxContainer" parent="MainLayout/TabContainer/窗口" unique_id=429098039]
 layout_mode = 2
 alignment = 2
 
@@ -706,7 +706,7 @@ theme_override_colors/font_color = Color(0.024737893, 0.024737883, 0.02473788, 1
 theme_override_font_sizes/font_size = 35
 text = "✅ 应用"
 
-[node name="Hint" type="Label" parent="MainLayout/TabContainer/窗口" unique_id=8019921521]
+[node name="Hint" type="Label" parent="MainLayout/TabContainer/窗口" unique_id=-570013071]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.7490196, 0.7490196, 0.7490196, 1)
 theme_override_font_sizes/font_size = 26

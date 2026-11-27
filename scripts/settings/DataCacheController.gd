@@ -181,7 +181,22 @@ func _export_characters() -> void:
 	if zip_data.is_empty():
 		_show_status("⚠ 导出失败")
 		return
-	_save_file_to_downloads("characters_export.zip", zip_data)
+	_save_file_to_downloads(_build_export_filename(selected), zip_data)
+
+## 生成导出文件名：
+## 单个角色 -> 角色名(角色ID).zip；多个角色 -> 角色包(名1、名2…).zip（最多5个名字）
+func _build_export_filename(ids: Array[String]) -> String:
+	var name_map := {}
+	for ch in CharacterLoader.load_all():
+		name_map[ch.get("id", "")] = ch.get("name", ch.get("id", ""))
+	var names: Array[String] = []
+	for cid in ids:
+		names.append(name_map.get(cid, cid))
+	if ids.size() == 1:
+		return "%s(%s).zip" % [names[0], ids[0]]
+	if names.size() > 5:
+		return "角色包(%s…).zip" % "、".join(names.slice(0, 5))
+	return "角色包(%s).zip" % "、".join(names)
 
 func _add_dir_to_zip(zip: ZIPPacker, dir_path: String, zip_prefix: String) -> void:
 	var dir := DirAccess.open(dir_path)
