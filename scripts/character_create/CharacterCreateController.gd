@@ -271,13 +271,15 @@ func _refresh_l2d_ui() -> void:
 # ── 差分区域 ──────────────────────────────────────────────────
 func _build_diff_section() -> void:
 	var form_rows := $Scroll/VBox/FormPanel/FormRows
-	var anchor := form_rows.get_node_or_null("AddMoodButton")
-	_diff_section = VBoxContainer.new()
-	_diff_section.name = "DiffSection"
-	_diff_section.add_theme_constant_override("separation", 8)
-	form_rows.add_child(_diff_section)
-	if anchor:
-		form_rows.move_child(_diff_section, anchor.get_index() + 1)
+	_diff_section = form_rows.get_node_or_null("DiffSection") as VBoxContainer
+	if _diff_section == null:
+		_diff_section = VBoxContainer.new()
+		_diff_section.name = "DiffSection"
+		_diff_section.add_theme_constant_override("separation", 8)
+		form_rows.add_child(_diff_section)
+		var anchor := form_rows.get_node_or_null("AddMoodButton")
+		if anchor:
+			form_rows.move_child(_diff_section, anchor.get_index() + 1)
 	_rebuild_diff_section()
 
 func _rebuild_diff_section() -> void:
@@ -285,12 +287,10 @@ func _rebuild_diff_section() -> void:
 		return
 	_diff_default_opts.clear()
 	for c in _diff_section.get_children():
+		if c.name == "Header":
+			continue
+		_diff_section.remove_child(c)
 		c.queue_free()
-
-	var header := Label.new()
-	header.text = "差分列表"
-	header.add_theme_font_size_override("font_size", 26)
-	_diff_section.add_child(header)
 
 	if _diffs.is_empty():
 		var empty := Label.new()

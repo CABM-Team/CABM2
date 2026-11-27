@@ -824,18 +824,22 @@ func delete_current_history() -> void:
 		HistoryManager.clear_group_history(group_id)
 		AppState.chat_history.clear()
 		_group_moods.clear()
+		_group_diffs.clear()
 		_current_speaker_id = ""
 		_displayed_chars.clear()
 		var chars := AppState.group_characters
 		for i in min(2, chars.size()):
 			_displayed_chars.append(chars[i])
 		ui.refresh_sprites(_displayed_chars)
+		_apply_all_group_diffs()
 	else:
 		var character_id: String = AppState.current_character.get("id", AppState.current_character.get("name", ""))
 		if HistoryManager.delete_history(character_id):
 			AppState.chat_history.clear()
 		_current_mood = 0
+		_current_diffs = Live2DCharacter.default_differences(AppState.current_character)
 		ui.load_sprite(ui.character_sprite, AppState.current_character, "")
+		ui.apply_live2d_diffs(AppState.current_character, _current_diffs)
 	AppState.history_updated.emit()
 	_refresh_history()
 	if AppState.is_group_mode():

@@ -302,6 +302,16 @@ theme = ExtResource("3")
 theme_override_font_sizes/font_size = 24
 text = "+ 添加表情立绘"
 
+[node name="DiffSection" type="VBoxContainer" parent="Scroll/VBox/FormPanel/FormRows" unique_id=812345001]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Header" type="Label" parent="Scroll/VBox/FormPanel/FormRows/DiffSection" unique_id=812345002]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.85, 0.85, 1, 1)
+theme_override_font_sizes/font_size = 28
+text = "差分列表"
+
 [node name="CalibScalePreviewRow" type="HBoxContainer" parent="Scroll/VBox/FormPanel/FormRows" unique_id=557499502]
 layout_mode = 2
 theme_override_constants/separation = 24
@@ -359,11 +369,11 @@ size = Vector2i(352, 198)
 render_target_update_mode = 4
 
 [node name="PreviewBg" type="ColorRect" parent="Scroll/VBox/FormPanel/FormRows/CalibScalePreviewRow/SpritePreviewContainer/SpritePreviewViewport" unique_id=1813732024]
+z_index = -200
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 mouse_filter = 2
-z_index = -200
 color = Color(0.22, 0.22, 0.22, 1)
 
 [node name="PreviewSprite" type="Sprite2D" parent="Scroll/VBox/FormPanel/FormRows/CalibScalePreviewRow/SpritePreviewContainer/SpritePreviewViewport" unique_id=549273615]
