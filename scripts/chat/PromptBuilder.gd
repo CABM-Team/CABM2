@@ -49,7 +49,8 @@ static func _build_system_content(
 	character_data: Dictionary,
 	knowledge_context: String = "",
 	context_info: Dictionary = {},
-	environment_prompt: String = ""
+	environment_prompt: String = "",
+	current_diffs: Dictionary = {}
 ) -> String:
 	var sections: Array[String] = []
 	
@@ -76,31 +77,72 @@ static func _build_system_content(
 	if context_info.has("other_names") and not context_info.other_names.is_empty():
 		sections.append("## 对话对象\n你正在和" + "、".join(context_info.other_names) + "一起对话。")
 	
+	# 4.5 当前差分（仅 Live2D 且配置了差分）
+	var diffs_cfg := _get_differences(character_data)
+	if not diffs_cfg.is_empty():
+		var diff_lines: Array[String] = []
+		for key in diffs_cfg:
+			var cfg = diffs_cfg[key]
+			if not (cfg is Dictionary):
+				continue
+			var options: Array = cfg.get("options", [])
+			var current_value := int(current_diffs.get(String(key), cfg.get("default", 0)))
+			var current_name := _option_name(options, current_value)
+			var names: Array[String] = []
+			for opt in options:
+				if opt is Dictionary:
+					names.append(str(opt.get("name", "")))
+			if current_name.is_empty() and not names.is_empty():
+				current_name = names[0]
+			diff_lines.append("%s：%s（可选：%s）" % [String(key), current_name, "、".join(names)])
+		if not diff_lines.is_empty():
+			sections.append("## 当前差分\n" + "\n".join(diff_lines))
+	
 	# 5. 输出要求
 	var moods: Array = character_data.get("moods", [])
 	var mood_list := ""
 	for i in moods.size():
-		mood_list += "%d:%s " % [i + 1, moods[i]]
+		if i > 0:
+			mood_list += "、"
+		mood_list += str(moods[i])
 	
 	var output_requirements: String = "## 输出要求\n"
-	output_requirements += "你必须严格以 JSON 格式按顺序输出两个字段：\n"
-	output_requirements += "  - `\"mood\"`: <int> 当前情绪的序号，必须是以下之一：%s\n" % mood_list
+	output_requirements += "你必须严格以 JSON 格式按顺序输出以下字段：\n"
+	output_requirements += "  - `\"mood\"`: <string> 当前情绪的名称，必须是以下之一：%s\n" % mood_list
+	if not diffs_cfg.is_empty():
+		output_requirements += "  - `\"diff\"`: <object，可选> 需要切换差分时输出，键为差分参数名，值为目标差分名称（如 {\"hair\":\"短发\"}）；不需要切换时不要输出该字段\n"
 	output_requirements += "  - `\"msg\"`: <string> 你要说的话，1-6句话，使用中文标点，禁止使用markdown或换行符\n"
 	sections.append(output_requirements)
 
 	return "\n\n".join(sections)
+
+## 读取角色配置中的差分定义
+static func _get_differences(character_data: Dictionary) -> Dictionary:
+	var l2d = character_data.get("live2d", null)
+	if not (l2d is Dictionary):
+		return {}
+	var diffs = l2d.get("differences", null)
+	return diffs if diffs is Dictionary else {}
+
+## 根据数值查找差分选项名
+static func _option_name(options: Array, value: int) -> String:
+	for opt in options:
+		if opt is Dictionary and int(opt.get("value", -99999)) == value:
+			return str(opt.get("name", ""))
+	return ""
 
 ## 构建带有情绪格式要求的消息数组（单角色模式）
 static func build_messages(
 	messages: Array[Dictionary],
 	character_data: Dictionary,
 	knowledge_context: String = "",
-	environment_prompt: String = ""
+	environment_prompt: String = "",
+	current_diffs: Dictionary = {}
 ) -> Array[Dictionary]:
 	var context_info: Dictionary = {
 		"user_name": ConfigManager.get_effective_value("username")
 	}
-	var system_content = _build_system_content(character_data, knowledge_context, context_info, environment_prompt)
+	var system_content = _build_system_content(character_data, knowledge_context, context_info, environment_prompt, current_diffs)
 	
 	var result: Array[Dictionary] = [{"role": "system", "content": system_content}]
 	for msg in messages:
@@ -122,7 +164,8 @@ static func build_group_messages(
 	history: Array[Dictionary],
 	group_data: Dictionary = {},
 	knowledge_context: String = "",
-	environment_prompt: String = ""
+	environment_prompt: String = "",
+	current_diffs: Dictionary = {}
 ) -> Array[Dictionary]:
 	var speaking_id: String = speaking_char.get("id", "")
 	
@@ -139,7 +182,7 @@ static func build_group_messages(
 		"group_des": group_data.get("des", "")
 	}
 	
-	var system_content = _build_system_content(speaking_char, knowledge_context, context_info, environment_prompt)
+	var system_content = _build_system_content(speaking_char, knowledge_context, context_info, environment_prompt, current_diffs)
 	
 	var result: Array[Dictionary] = [{"role": "system", "content": system_content}]
 	

@@ -41,6 +41,10 @@ const IDLE_FORCE_PROB_PER_ROUND := 0.35
 # ── 表情状态 ──────────────────────────────────────────────────
 var _current_mood := 0
 var _group_moods: Dictionary = {}
+# 差分（Live2D 参数切换）状态
+var _current_diffs: Dictionary = {}
+var _group_diffs: Dictionary = {}
+var _diff_applied_for_turn := false
 
 # ── TTS 发言者追踪（群聊用）──────────────────────────────────
 var _current_tts_speaker_id := ""
@@ -134,6 +138,13 @@ func _load_character(char_data: Dictionary) -> void:
 	if _current_mood > 0:
 		ui.load_sprite(ui.character_sprite, char_data, str(_current_mood))
 
+	# 差分状态：优先恢复上次，否则使用角色默认值
+	var saved_diffs = save_data.get("last_diffs", {})
+	_current_diffs = saved_diffs if saved_diffs is Dictionary else {}
+	if _current_diffs.is_empty():
+		_current_diffs = Live2DCharacter.default_differences(char_data)
+	ui.apply_live2d_diffs(char_data, _current_diffs)
+
 	var welcome: String = char_data.get("welcome", "你好！")
 	if loaded_history.is_empty():
 		ui.show_text_instant(welcome)
@@ -162,6 +173,9 @@ func _init_group_mode() -> void:
 	var saved_moods = save_data.get("last_moods", {})
 	_group_moods = saved_moods if saved_moods is Dictionary else {}
 
+	var saved_diffs = save_data.get("last_diffs", {})
+	_group_diffs = saved_diffs if saved_diffs is Dictionary else {}
+
 	var saved_idle = save_data.get("idle_rounds", {})
 	_idle_rounds = saved_idle if saved_idle is Dictionary else {}
 
@@ -184,6 +198,10 @@ func _init_group_mode() -> void:
 			var sp: Sprite2D = ui.get_sprite_for(cid)
 			if sp:
 				ui.load_sprite(sp, cd, str(mood))
+		var diffs = _group_diffs.get(cid, null)
+		if not (diffs is Dictionary) or diffs.is_empty():
+			_group_diffs[cid] = Live2DCharacter.default_differences(cd)
+		ui.apply_live2d_diffs(cd, _group_diffs[cid])
 
 	var saved_speaker: String = save_data.get("active_speaker_id", "")
 	if not saved_speaker.is_empty():
@@ -384,11 +402,13 @@ func _retrieve_knowledge_and_send(user_text: String) -> void:
 
 func _build_and_send_messages() -> void:
 	var environment_prompt := _get_current_background_prompt()
+	_diff_applied_for_turn = false
 	var messages := PromptBuilder.build_messages(
 		AppState.get_messages_for_api(),
 		AppState.current_character,
 		AppState.knowledge_context,
-		environment_prompt
+		environment_prompt,
+		_current_diffs
 	)
 	ApiClient.chat_completion(messages)
 
@@ -531,17 +551,22 @@ func _request_group_char(char_data: Dictionary) -> void:
 	_is_receiving = true
 	_auto_tts_queue.clear()
 	_auto_tts_playing_idx = -1
+	_diff_applied_for_turn = false
 	audio_player.stop()
 	ui.start_thinking_dots()
 
 	var environment_prompt := _get_current_background_prompt()
+	var speaker_diffs: Dictionary = _group_diffs.get(char_data.get("id", ""), {})
+	if speaker_diffs.is_empty():
+		speaker_diffs = Live2DCharacter.default_differences(char_data)
 	var messages := PromptBuilder.build_group_messages(
 		char_data,
 		AppState.group_characters,
 		AppState.chat_history,
 		AppState.current_group,
 		AppState.knowledge_context,
-		environment_prompt
+		environment_prompt,
+		speaker_diffs
 	)
 	ApiClient.chat_completion(messages)
 
@@ -553,6 +578,7 @@ func _ensure_char_on_screen(char_data: Dictionary) -> void:
 	var replace_idx := randi() % _displayed_chars.size()
 	_displayed_chars[replace_idx] = char_data
 	ui.refresh_sprites(_displayed_chars)
+	_apply_all_group_diffs()
 
 # ── 流式接收 ──────────────────────────────────────────────────
 func _on_stream_chunk(text: String) -> void:
@@ -564,18 +590,123 @@ func _on_stream_chunk(text: String) -> void:
 		_auto_tts_prefetch(s)
 		ui.enqueue_sentence(s)
 
-func _on_stream_mood(mood: int) -> void:
+func _on_stream_mood(mood_name: String) -> void:
 	if AppState.is_group_mode():
 		var char_data := _get_char_data_by_id(_group_waiting_char_id)
-		if not char_data.is_empty():
-			_group_moods[_group_waiting_char_id] = mood
-			ui.switch_mood_for(char_data, mood)
+		if char_data.is_empty():
+			return
+		var idx := _mood_index_from_name(char_data, mood_name)
+		if idx <= 0:
+			return
+		_group_moods[_group_waiting_char_id] = idx
+		ui.switch_mood_for(char_data, idx)
 	else:
-		_current_mood = mood
-		ui.switch_mood_single(AppState.current_character, mood)
+		var char_data: Dictionary = AppState.current_character
+		var idx := _mood_index_from_name(char_data, mood_name)
+		if idx <= 0:
+			return
+		_current_mood = idx
+		ui.switch_mood_single(char_data, idx)
+
+## 把 AI 输出的表情名转换为序号（兼容旧的数字输出）
+func _mood_index_from_name(char_data: Dictionary, mood_name: String) -> int:
+	var moods: Array = char_data.get("moods", [])
+	if moods.is_empty():
+		return 0
+	var name := mood_name.strip_edges()
+	if name.is_valid_int():
+		return clampi(name.to_int(), 1, moods.size())
+	for i in moods.size():
+		if str(moods[i]) == name:
+			return i + 1
+	for i in moods.size():
+		var m := str(moods[i])
+		if m.contains(name) or name.contains(m):
+			return i + 1
+	return 0
 
 func _on_stream_full_json(json_str: String) -> void:
 	_stream_full_content = json_str
+	# 解析可选的 diff 字段（差分切换）
+	if _diff_applied_for_turn:
+		return
+	var json := JSON.new()
+	if json.parse(json_str) != OK:
+		return
+	var data = json.get_data()
+	if not (data is Dictionary):
+		return
+	var diff = data.get("diff", null)
+	if diff is Dictionary and not diff.is_empty():
+		_diff_applied_for_turn = true
+		_apply_diff_changes(diff)
+
+## 应用 AI 返回的差分切换 {"参数名": "差分名"}
+func _apply_diff_changes(diff: Dictionary) -> void:
+	var char_data: Dictionary
+	var cid := ""
+	if AppState.is_group_mode():
+		cid = _group_waiting_char_id
+		char_data = _get_char_data_by_id(cid)
+		if char_data.is_empty():
+			return
+	else:
+		char_data = AppState.current_character
+		cid = char_data.get("id", char_data.get("name", ""))
+	var l2d = char_data.get("live2d", null)
+	if not (l2d is Dictionary):
+		return
+	var cfg = l2d.get("differences", null)
+	if not (cfg is Dictionary) or cfg.is_empty():
+		return
+	var current: Dictionary = (_group_diffs.get(cid, {}) if AppState.is_group_mode() else _current_diffs).duplicate()
+	var changed := false
+	for key in diff:
+		var entry = cfg.get(String(key))
+		if not (entry is Dictionary):
+			continue
+		var val := _diff_value_by_name(entry, str(diff[key]))
+		if val == -2147483648:
+			continue
+		if int(current.get(String(key), -2147483648)) != val:
+			changed = true
+		current[String(key)] = val
+	if not changed:
+		return
+	if AppState.is_group_mode():
+		_group_diffs[cid] = current
+	else:
+		_current_diffs = current
+	ui.apply_live2d_diffs(char_data, current)
+	_save_history()
+
+## 差分名称 -> 数值（兼容直接输出数值）
+func _diff_value_by_name(entry: Dictionary, raw_name: String) -> int:
+	var raw := raw_name.strip_edges()
+	if raw.is_valid_int():
+		return int(raw)
+	var options: Array = entry.get("options", [])
+	for opt in options:
+		if opt is Dictionary and str(opt.get("name", "")) == raw:
+			return int(opt.get("value", 0))
+	for opt in options:
+		if opt is Dictionary:
+			var n := str(opt.get("name", ""))
+			if n.is_empty():
+				continue
+			if n.contains(raw) or raw.contains(n):
+				return int(opt.get("value", 0))
+	return -2147483648
+
+## 把差分状态应用到当前的 Live2D 角色上（群聊时补全缺失的默认值）
+func _apply_all_group_diffs() -> void:
+	for cd in _displayed_chars:
+		var cid: String = cd.get("id", "")
+		var diffs = _group_diffs.get(cid, null)
+		if not (diffs is Dictionary) or diffs.is_empty():
+			diffs = Live2DCharacter.default_differences(cd)
+			_group_diffs[cid] = diffs
+		ui.apply_live2d_diffs(cd, diffs)
 
 func _on_stream_done() -> void:
 	_is_receiving = false
@@ -681,11 +812,11 @@ func _save_history() -> void:
 			for c in _displayed_chars:
 				displayed_ids.append(c.get("id", ""))
 			HistoryManager.save_group_history(group_id, AppState.chat_history,
-				displayed_ids, _current_speaker_id, _group_moods, _idle_rounds, _current_background_id)
+				displayed_ids, _current_speaker_id, _group_moods, _idle_rounds, _current_background_id, _group_diffs)
 	else:
 		var character_id: String = AppState.current_character.get("id", AppState.current_character.get("name", ""))
 		if not character_id.is_empty():
-			HistoryManager.save_history(character_id, AppState.chat_history, _current_mood, _current_background_id)
+			HistoryManager.save_history(character_id, AppState.chat_history, _current_mood, _current_background_id, _current_diffs)
 
 func delete_current_history() -> void:
 	if AppState.is_group_mode():

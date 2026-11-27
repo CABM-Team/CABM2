@@ -17,7 +17,7 @@ const GROUPS_DIR := "user://groups/"
 func save_group_history(group_id: String, messages: Array[Dictionary],
 		displayed_char_ids: Array = [], active_speaker_id: String = "",
 		last_moods: Dictionary = {}, idle_rounds: Dictionary = {},
-		background: String = "sr-1.png") -> void:
+		background: String = "sr-1.png", last_diffs: Dictionary = {}) -> void:
 	if group_id.is_empty():
 		push_warning("HistoryManager: group_id 为空，无法保存群聊历史")
 		return
@@ -37,6 +37,7 @@ func save_group_history(group_id: String, messages: Array[Dictionary],
 	existing["active_speaker_id"] = active_speaker_id
 	existing["last_moods"] = last_moods
 	existing["idle_rounds"] = idle_rounds
+	existing["last_diffs"] = last_diffs
 	existing["background"] = background if not background.is_empty() else "sr-1.png"
 	_write_json_file(path, existing)
 
@@ -60,6 +61,7 @@ func load_group_history(group_id: String) -> Dictionary:
 		"active_speaker_id": data.get("active_speaker_id", ""),
 		"last_moods": moods,
 		"idle_rounds": data.get("idle_rounds", {}),
+		"last_diffs": data.get("last_diffs", {}) if data.get("last_diffs", {}) is Dictionary else {},
 		"background": String(data.get("background", "sr-1.png"))
 	}
 
@@ -75,6 +77,7 @@ func clear_group_history(group_id: String) -> void:
 	existing["active_speaker_id"] = ""
 	existing["last_moods"] = {}
 	existing["idle_rounds"] = {}
+	existing["last_diffs"] = {}
 	# 不再重置背景，保留现有背景
 	if not existing.has("background"):
 		existing["background"] = "sr-1.png"
@@ -89,7 +92,7 @@ func get_group_last_play_time(group_id: String) -> int:
 	return int(data.get("last_play_time", 0))
 
 ## 保存指定角色的对话历史，可附带最后表情索引
-func save_history(character_id: String, messages: Array[Dictionary], last_mood: int = 0, background: String = "sr-1.png") -> void:
+func save_history(character_id: String, messages: Array[Dictionary], last_mood: int = 0, background: String = "sr-1.png", last_diffs: Dictionary = {}) -> void:
 	if character_id.is_empty():
 		push_warning("HistoryManager: character_id 为空，无法保存历史")
 		return
@@ -108,6 +111,7 @@ func save_history(character_id: String, messages: Array[Dictionary], last_mood: 
 	existing["history"] = filtered
 	existing["last_play_time"] = int(Time.get_unix_time_from_system())
 	existing["last_mood"] = last_mood
+	existing["last_diffs"] = last_diffs
 	existing["background"] = background if not background.is_empty() else "sr-1.png"
 	_write_json_file(file_path, existing)
 
@@ -128,6 +132,7 @@ func load_history(character_id: String) -> Dictionary:
 	return {
 		"history": messages,
 		"last_mood": int(data.get("last_mood", 0)),
+		"last_diffs": data.get("last_diffs", {}) if data.get("last_diffs", {}) is Dictionary else {},
 		"background": String(data.get("background", "sr-1.png"))
 	}
 
@@ -161,6 +166,7 @@ func delete_history(character_id: String) -> bool:
 	var existing := _load_json_file(file_path)
 	existing["history"] = []
 	existing["last_mood"] = 0
+	existing["last_diffs"] = {}
 	existing["last_play_time"] = int(Time.get_unix_time_from_system())
 	# 不再重置背景，保留现有背景
 	if not existing.has("background"):

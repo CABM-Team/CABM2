@@ -27,6 +27,8 @@ var _param_mouth_form: Object = null
 var _lip_active := false
 var _lip_time := 0.0
 var _lip_open := 0.0
+# 差分：参数名 -> GDCubismParameter
+var _diff_params: Dictionary = {}
 
 var _char_id := ""
 var _char_dir := ""
@@ -113,8 +115,10 @@ func load_character(char_data: Dictionary) -> bool:
 	_measure_model()
 	_calc_gaze_center()
 	_setup_lip_sync()
+	_setup_difference_params(char_data)
 	_play_idle_motion()
 	set_mood(_mood_index)
+	apply_differences(default_differences(char_data))
 	return true
 
 func is_loaded() -> bool:
@@ -129,6 +133,7 @@ func clear_model() -> void:
 	_target_effect = null
 	_param_mouth_open = null
 	_param_mouth_form = null
+	_diff_params.clear()
 	_lip_active = false
 	_lip_open = 0.0
 	_loaded = false
@@ -241,6 +246,51 @@ func stop_lip_sync() -> void:
 	if _param_mouth_form != null:
 		_param_mouth_form.set("hold", false)
 		_param_mouth_form.call("reset")
+
+## ── 差分（部件切换参数）────────────────────────────────────────
+## 读取角色配置里的差分默认值 { 参数名: 默认值 }
+static func default_differences(char_data: Dictionary) -> Dictionary:
+	var result := {}
+	var l2d = char_data.get("live2d", null)
+	if not (l2d is Dictionary):
+		return result
+	var diffs = l2d.get("differences", null)
+	if not (diffs is Dictionary):
+		return result
+	for key in diffs:
+		var cfg = diffs[key]
+		if cfg is Dictionary:
+			result[String(key)] = int(cfg.get("default", 0))
+	return result
+
+func _setup_difference_params(char_data: Dictionary) -> void:
+	_diff_params.clear()
+	var l2d = char_data.get("live2d", null)
+	if not (l2d is Dictionary):
+		return
+	var diffs = l2d.get("differences", null)
+	if not (diffs is Dictionary) or diffs.is_empty():
+		return
+	var params = model.call("get_parameters")
+	if not (params is Array):
+		return
+	var by_id := {}
+	for p in params:
+		if p != null:
+			by_id[String(p.get("id"))] = p
+	for key in diffs:
+		var pid := String(key)
+		if by_id.has(pid):
+			_diff_params[pid] = by_id[pid]
+
+## 应用差分 { 参数名: 数值 }（hold 优先级，保持到下次切换）
+func apply_differences(diffs: Dictionary) -> void:
+	for key in diffs:
+		var p = _diff_params.get(String(key))
+		if p == null:
+			continue
+		p.set("hold", true)
+		p.set("value", float(diffs[key]))
 
 ## 鼠标视线跟随
 func update_gaze(global_mouse: Vector2) -> void:

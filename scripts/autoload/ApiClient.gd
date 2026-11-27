@@ -6,7 +6,7 @@
 extends Node
 
 signal stream_chunk(text: String)   # 解析出的 msg 片段（用于显示）
-signal stream_mood(mood: int)       # 解析出的 mood 值（流中首次出现时 emit）
+signal stream_mood(mood: String)    # 解析出的 mood 名称（流中首次出现时 emit）
 signal stream_done                  # 流结束
 signal stream_error(message: String)
 signal stream_full_json(json_str: String)  # 完整的 JSON 响应（用于保存历史）
@@ -241,29 +241,22 @@ func _parse_sse_data(data: String) -> void:
 	_try_extract_content()
 
 func _try_extract_mood() -> void:
-	# 提取 mood 字段（整数格式）
+	# 提取 mood 字段（整数格式，兼容旧提示词）
 	var pattern_int := RegEx.new()
 	pattern_int.compile('"mood"\\s*:\\s*(\\d+)')
 	var result_int := pattern_int.search(_json_buffer)
 	if result_int:
 		_mood_emitted = true
-		stream_mood.emit(int(result_int.get_string(1)))
+		stream_mood.emit(result_int.get_string(1))
 		return
 
-	# 提取 mood 字段（字符串格式，需要在角色 moods 数组中查找）
+	# 提取 mood 字段（字符串格式，表情名称）
 	var pattern_str := RegEx.new()
 	pattern_str.compile('"mood"\\s*:\\s*"([^"]+)"')
 	var result_str := pattern_str.search(_json_buffer)
 	if result_str:
-		var mood_name := result_str.get_string(1)
-		var moods: Array = AppState.current_character.get("moods", [])
-		var idx := 1
-		for i in moods.size():
-			if str(moods[i]) == mood_name:
-				idx = i + 1
-				break
 		_mood_emitted = true
-		stream_mood.emit(idx)
+		stream_mood.emit(result_str.get_string(1))
 
 func _try_extract_content() -> void:
 	# 状态机：找到 "msg": " 后开始逐字 emit，直到遇到未转义的 "

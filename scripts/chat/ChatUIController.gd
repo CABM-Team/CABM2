@@ -396,6 +396,18 @@ func _set_live2d_tint(slot: int, color: Color) -> void:
 	if node != null and is_instance_valid(node):
 		node.set_tint(color)
 
+## 应用差分到屏幕上对应的 Live2D 角色
+func apply_live2d_diffs(char_data: Dictionary, diffs: Dictionary) -> void:
+	var cid := String(char_data.get("id", ""))
+	if cid.is_empty():
+		return
+	for i in 2:
+		if String(_l2d_ids[i]) != cid:
+			continue
+		var node = _l2d_nodes[i]
+		if node != null and is_instance_valid(node):
+			node.apply_differences(diffs)
+
 # ── 语音口型同步 ──────────────────────────────────────────────
 func _update_lip_sync(delta: float) -> void:
 	var speaking: bool = _audio_player != null and _audio_player.playing

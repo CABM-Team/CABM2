@@ -38,6 +38,11 @@ var _l2d_mode_option: OptionButton = null
 var _l2d_model_label: Label = null
 var _l2d_motion_label: Label = null
 var _l2d_cfg: VBoxContainer = null
+# 差分定义：[{ id, name, default, options: [{value, name}] }]
+var _diffs: Array[Dictionary] = []
+var _diff_expanded: Dictionary = {}
+var _diff_section: VBoxContainer = null
+var _diff_default_opts: Dictionary = {}
 
 # 当前颜色
 var _current_color := Color.WHITE
@@ -106,6 +111,7 @@ func _ready() -> void:
 	_init_default_moods()
 	_connect_signals()
 	_build_live2d_section()
+	_build_diff_section()
 	_load_draft()
 
 	if _is_edit_mode:
@@ -255,10 +261,305 @@ func _refresh_l2d_ui() -> void:
 		_l2d_mode_option.selected = 1 if is_l2d else 0
 	if _l2d_cfg:
 		_l2d_cfg.visible = is_l2d
+	if _diff_section:
+		_diff_section.visible = is_l2d
 	if _l2d_model_label:
 		_l2d_model_label.text = _l2d_model.get_file() if not _l2d_model.is_empty() else "未上传"
 	if _l2d_motion_label:
 		_l2d_motion_label.text = _l2d_default_motion.get_file() if not _l2d_default_motion.is_empty() else "未上传（使用模型自带动作）"
+
+# ── 差分区域 ──────────────────────────────────────────────────
+func _build_diff_section() -> void:
+	var form_rows := $Scroll/VBox/FormPanel/FormRows
+	var anchor := form_rows.get_node_or_null("AddMoodButton")
+	_diff_section = VBoxContainer.new()
+	_diff_section.name = "DiffSection"
+	_diff_section.add_theme_constant_override("separation", 8)
+	form_rows.add_child(_diff_section)
+	if anchor:
+		form_rows.move_child(_diff_section, anchor.get_index() + 1)
+	_rebuild_diff_section()
+
+func _rebuild_diff_section() -> void:
+	if _diff_section == null:
+		return
+	_diff_default_opts.clear()
+	for c in _diff_section.get_children():
+		c.queue_free()
+
+	var header := Label.new()
+	header.text = "差分列表"
+	header.add_theme_font_size_override("font_size", 26)
+	_diff_section.add_child(header)
+
+	if _diffs.is_empty():
+		var empty := Label.new()
+		empty.text = "没有差分"
+		empty.add_theme_font_size_override("font_size", 22)
+		empty.add_theme_color_override("font_color", Color(0.7, 0.7, 0.8))
+		_diff_section.add_child(empty)
+	else:
+		_diff_section.add_child(_make_diff_table_header())
+		for i in _diffs.size():
+			_diff_section.add_child(_make_diff_entry(i))
+
+	var buttons := HBoxContainer.new()
+	buttons.add_theme_constant_override("separation", 10)
+	var add_btn := Button.new()
+	add_btn.text = "添加差分"
+	add_btn.custom_minimum_size = Vector2(160, 42)
+	add_btn.add_theme_font_size_override("font_size", 24)
+	add_btn.pressed.connect(_on_add_diff)
+	buttons.add_child(add_btn)
+	var pick_btn := Button.new()
+	pick_btn.text = "从模型参数添加"
+	pick_btn.custom_minimum_size = Vector2(220, 42)
+	pick_btn.add_theme_font_size_override("font_size", 24)
+	pick_btn.pressed.connect(_on_pick_diff_param)
+	buttons.add_child(pick_btn)
+	_diff_section.add_child(buttons)
+
+	if _diff_section.is_inside_tree():
+		_refresh_l2d_ui()
+
+func _make_diff_table_header() -> HBoxContainer:
+	var header := HBoxContainer.new()
+	header.add_theme_constant_override("separation", 8)
+	var cols := [["参数名", 190], ["名称", 180], ["默认值", 160], ["操作", 188]]
+	for col in cols:
+		var lbl := Label.new()
+		lbl.text = col[0]
+		lbl.custom_minimum_size = Vector2(col[1], 0)
+		lbl.add_theme_font_size_override("font_size", 22)
+		lbl.add_theme_color_override("font_color", Color(0.7, 0.7, 0.8))
+		header.add_child(lbl)
+	return header
+
+## 按当前差分选项刷新默认值下拉栏（选项增删改时调用）
+func _fill_diff_default_options(idx: int, opt_btn: OptionButton) -> void:
+	if opt_btn == null or idx < 0 or idx >= _diffs.size():
+		return
+	opt_btn.clear()
+	var options: Array = _diffs[idx].get("options", [])
+	var default_value := int(_diffs[idx].get("default", 0))
+	var selected_idx := 0
+	for j in options.size():
+		var opt: Dictionary = options[j]
+		opt_btn.add_item(String(opt.get("name", "选项%d" % (j + 1))))
+		if int(opt.get("value", 0)) == default_value:
+			selected_idx = j
+	if options.is_empty():
+		opt_btn.add_item("（无选项）")
+		selected_idx = 0
+	opt_btn.selected = selected_idx
+
+func _refresh_diff_default_opt(idx: int) -> void:
+	var btn = _diff_default_opts.get(idx)
+	if btn is OptionButton:
+		_fill_diff_default_options(idx, btn)
+
+func _make_diff_entry(idx: int) -> VBoxContainer:
+	var entry := _diffs[idx]
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+
+	var id_edit := LineEdit.new()
+	id_edit.text = String(entry.get("id", ""))
+	id_edit.placeholder_text = "参数名(如 hair)"
+	id_edit.custom_minimum_size = Vector2(190, 40)
+	id_edit.add_theme_font_size_override("font_size", 24)
+	id_edit.focus_exited.connect(func():
+		_diffs[idx]["id"] = id_edit.text.strip_edges()
+		_save_draft_json()
+	)
+	row.add_child(id_edit)
+
+	var name_edit := LineEdit.new()
+	name_edit.text = String(entry.get("name", ""))
+	name_edit.placeholder_text = "名称(如 头发)"
+	name_edit.custom_minimum_size = Vector2(180, 40)
+	name_edit.add_theme_font_size_override("font_size", 24)
+	name_edit.focus_exited.connect(func():
+		_diffs[idx]["name"] = name_edit.text.strip_edges()
+		_save_draft_json()
+	)
+	row.add_child(name_edit)
+
+	var default_opt := OptionButton.new()
+	default_opt.custom_minimum_size = Vector2(160, 40)
+	default_opt.add_theme_font_size_override("font_size", 24)
+	_fill_diff_default_options(idx, default_opt)
+	_diff_default_opts[idx] = default_opt
+	default_opt.item_selected.connect(func(_i):
+		var opts: Array = _diffs[idx]["options"]
+		if _i >= 0 and _i < opts.size():
+			_diffs[idx]["default"] = int(opts[_i].get("value", 0))
+			_save_draft_json()
+	)
+	row.add_child(default_opt)
+
+	var expand_btn := Button.new()
+	var expanded := bool(_diff_expanded.get(idx, false))
+	expand_btn.text = "收起" if expanded else "展开"
+	expand_btn.custom_minimum_size = Vector2(90, 40)
+	expand_btn.add_theme_font_size_override("font_size", 24)
+	expand_btn.pressed.connect(func():
+		_diff_expanded[idx] = not expanded
+		_rebuild_diff_section()
+	)
+	row.add_child(expand_btn)
+
+	var del_btn := Button.new()
+	del_btn.text = "删除"
+	del_btn.custom_minimum_size = Vector2(90, 40)
+	del_btn.add_theme_font_size_override("font_size", 24)
+	del_btn.pressed.connect(func(): _on_remove_diff(idx))
+	row.add_child(del_btn)
+	box.add_child(row)
+
+	if expanded:
+		var opt_box := VBoxContainer.new()
+		opt_box.add_theme_constant_override("separation", 4)
+		var options: Array = entry.get("options", [])
+		for j in options.size():
+			opt_box.add_child(_make_diff_option_row(idx, j))
+		var add_opt_btn := Button.new()
+		add_opt_btn.text = "+ 添加选项"
+		add_opt_btn.custom_minimum_size = Vector2(160, 38)
+		add_opt_btn.add_theme_font_size_override("font_size", 22)
+		add_opt_btn.pressed.connect(func(): _on_add_diff_option(idx))
+		opt_box.add_child(add_opt_btn)
+		box.add_child(opt_box)
+
+	return box
+
+func _make_diff_option_row(idx: int, opt_idx: int) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 8)
+
+	var ind := Label.new()
+	ind.text = "    "
+	ind.add_theme_font_size_override("font_size", 22)
+	row.add_child(ind)
+
+	var val_spin := SpinBox.new()
+	val_spin.min_value = -99
+	val_spin.max_value = 99
+	val_spin.step = 1
+	val_spin.value = int(_diffs[idx]["options"][opt_idx].get("value", 0))
+	val_spin.custom_minimum_size = Vector2(110, 38)
+	val_spin.value_changed.connect(func(v):
+		_diffs[idx]["options"][opt_idx]["value"] = int(v)
+		_save_draft_json()
+		_refresh_diff_default_opt(idx)
+	)
+	row.add_child(val_spin)
+
+	var name_edit := LineEdit.new()
+	name_edit.text = String(_diffs[idx]["options"][opt_idx].get("name", ""))
+	name_edit.placeholder_text = "开关名(如 短发)"
+	name_edit.custom_minimum_size = Vector2(200, 38)
+	name_edit.add_theme_font_size_override("font_size", 22)
+	name_edit.focus_exited.connect(func():
+		_diffs[idx]["options"][opt_idx]["name"] = name_edit.text.strip_edges()
+		_save_draft_json()
+		_refresh_diff_default_opt(idx)
+	)
+	row.add_child(name_edit)
+
+	var del_btn := Button.new()
+	del_btn.text = "删除"
+	del_btn.custom_minimum_size = Vector2(80, 38)
+	del_btn.add_theme_font_size_override("font_size", 22)
+	del_btn.pressed.connect(func(): _on_remove_diff_option(idx, opt_idx))
+	row.add_child(del_btn)
+	return row
+
+func _on_add_diff() -> void:
+	_diffs.append({ "id": "", "name": "", "default": 0, "options": [{ "value": 0, "name": "" }] })
+	_diff_expanded[_diffs.size() - 1] = true
+	_rebuild_diff_section()
+	_save_draft_json()
+
+func _on_remove_diff(idx: int) -> void:
+	if idx < 0 or idx >= _diffs.size():
+		return
+	_diffs.remove_at(idx)
+	_diff_expanded.clear()
+	_rebuild_diff_section()
+	_save_draft_json()
+
+func _on_add_diff_option(idx: int) -> void:
+	var options: Array = _diffs[idx]["options"]
+	var next_value := options.size()
+	options.append({ "value": next_value, "name": "" })
+	_rebuild_diff_section()
+	_save_draft_json()
+
+func _on_remove_diff_option(idx: int, opt_idx: int) -> void:
+	var options: Array = _diffs[idx]["options"]
+	if opt_idx < 0 or opt_idx >= options.size():
+		return
+	options.remove_at(opt_idx)
+	if options.is_empty():
+		_diffs[idx]["default"] = 0
+	else:
+		var still_valid := false
+		for o in options:
+			if int(o.get("value", 0)) == int(_diffs[idx]["default"]):
+				still_valid = true
+				break
+		if not still_valid:
+			_diffs[idx]["default"] = int(options[0].get("value", 0))
+	_rebuild_diff_section()
+	_save_draft_json()
+
+## 从已加载的模型中挑选参数，快速创建差分
+func _on_pick_diff_param() -> void:
+	var params := _model_param_values()
+	if params.is_empty():
+		_show_toast("请先上传 Live2D 模型")
+		return
+	var ids: Array = params.keys()
+	var popup := PopupMenu.new()
+	add_child(popup)
+	for id in ids:
+		popup.add_item(String(id))
+	popup.index_pressed.connect(func(index):
+		var pid := String(ids[index])
+		var val := int(round(float(params[pid])))
+		_diffs.append({
+			"id": pid,
+			"name": pid,
+			"default": val,
+			"options": [{ "value": val, "name": "默认" }],
+		})
+		_diff_expanded[_diffs.size() - 1] = true
+		popup.queue_free()
+		_rebuild_diff_section()
+		_save_draft_json()
+	)
+	popup.popup_centered(Vector2i(520, 720))
+
+## 读取当前模型的参数 { id: value }
+func _model_param_values() -> Dictionary:
+	var result := {}
+	if _l2d_preview == null or not is_instance_valid(_l2d_preview):
+		return result
+	var node = _l2d_preview.get("model")
+	if node == null or not is_instance_valid(node):
+		return result
+	var params = node.call("get_parameters")
+	if not (params is Array):
+		return result
+	for p in params:
+		if p == null:
+			continue
+		result[String(p.get("id"))] = float(p.get("value"))
+	return result
 
 func _l2d_model_abs() -> String:
 	if _l2d_model.is_empty():
@@ -691,12 +992,33 @@ func _build_char_json(char_id: String) -> Dictionary:
 		"language": language_option.get_item_text(language_option.selected),
 	}
 	if _render_mode == "live2d":
-		data["live2d"] = {
+		var l2d := {
 			"model": _l2d_model,
 			"default_motion": _l2d_default_motion,
 			"expressions": _l2d_expressions.duplicate(),
 		}
+		var diffs_dict := _build_diffs_dict()
+		if not diffs_dict.is_empty():
+			l2d["differences"] = diffs_dict
+		data["live2d"] = l2d
 	return data
+
+## 把 _diffs 转成角色 JSON 里的 differences 结构
+func _build_diffs_dict() -> Dictionary:
+	var result := {}
+	for entry in _diffs:
+		var id := String(entry.get("id", "")).strip_edges()
+		if id.is_empty():
+			continue
+		var options: Array = []
+		for o in entry.get("options", []):
+			options.append({ "value": int(o.get("value", 0)), "name": String(o.get("name", "")) })
+		result[id] = {
+			"name": String(entry.get("name", "")),
+			"default": int(entry.get("default", 0)),
+			"options": options,
+		}
+	return result
 
 func _save_draft_json() -> void:
 	var data := _build_char_json(id_input.text.strip_edges())
@@ -802,6 +1124,26 @@ func _load_draft() -> void:
 		var model_abs := _l2d_model_abs()
 		if FileAccess.file_exists(model_abs):
 			_l2d_info = Live2DModelUtil.read_model_info(model_abs)
+		# 恢复差分定义
+		_diffs.clear()
+		_diff_expanded.clear()
+		var diffs_raw = l2d.get("differences", null)
+		if diffs_raw is Dictionary:
+			for key in diffs_raw:
+				var cfg = diffs_raw[key]
+				if not (cfg is Dictionary):
+					continue
+				var opts: Array[Dictionary] = []
+				for o in cfg.get("options", []):
+					if o is Dictionary:
+						opts.append({ "value": int(o.get("value", 0)), "name": String(o.get("name", "")) })
+				_diffs.append({
+					"id": String(key),
+					"name": String(cfg.get("name", "")),
+					"default": int(cfg.get("default", 0)),
+					"options": opts,
+				})
+		_rebuild_diff_section()
 		_refresh_l2d_ui()
 		_rebuild_mood_table()
 		_preview_load_model()
@@ -857,6 +1199,9 @@ func _do_reset() -> void:
 	_l2d_expressions.clear()
 	_l2d_info = { "motions": [], "expressions": [] }
 	Live2DModelUtil.clear_live2d_dir(_work_dir)
+	_diffs.clear()
+	_diff_expanded.clear()
+	_rebuild_diff_section()
 	_refresh_l2d_ui()
 	_update_preview()
 	# 清空工作目录
