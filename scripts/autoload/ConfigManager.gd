@@ -36,6 +36,10 @@ var defaults := {
 	"enable_tts": true,
 	# 内置密钥
 	"use_builtin_key": false,
+	# 窗口显示
+	"window_fullscreen": true,
+	"window_width": 1920,
+	"window_height": 1080,
 	# 自定义请求体（额外参数，不含 model/messages 等必填字段）
 	"chat_body_extra": {
 		"max_tokens": 4096,
@@ -61,6 +65,7 @@ var defaults := {
 
 func _ready() -> void:
 	_load()
+	apply_window_settings()
 
 func _load() -> void:
 	_config.load(CONFIG_PATH)  # 首次运行时文件不存在，不写入默认值，保持空白
@@ -77,6 +82,30 @@ func get_value(key: String) -> Variant:
 func set_value(key: String, value: Variant) -> void:
 	_config.set_value("app", key, value)
 	_config.save(CONFIG_PATH)
+
+## 应用窗口显示配置（手机平台不调整窗口尺寸）
+func apply_window_settings() -> void:
+	apply_window(
+		bool(get_value("window_fullscreen")),
+		int(get_value("window_width")),
+		int(get_value("window_height"))
+	)
+
+## 应用指定的窗口参数，不写入配置
+func apply_window(fullscreen: bool, width: int, height: int) -> void:
+	if OS.get_name() == "Android" or OS.get_name() == "iOS":
+		return
+	var win := get_window()
+	if win == null:
+		return
+	if fullscreen:
+		win.mode = Window.MODE_FULLSCREEN
+		return
+	win.mode = Window.MODE_WINDOWED
+	var size := Vector2i(width, height)
+	win.size = size
+	var screen := DisplayServer.screen_get_usable_rect(win.current_screen)
+	win.position = screen.position + (screen.size - size) / 2
 
 func is_configured() -> bool:
 	return get_value("chat_api_key") != ""

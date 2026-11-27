@@ -49,6 +49,11 @@ extends Control
 @onready var auto_play_tts_button: CheckButton = $MainLayout/TabContainer/聊天设置/HBoxAutoPlayTTS/AutoPlayTTSButton
 @onready var option_gen_button: CheckButton    = $MainLayout/TabContainer/聊天设置/HBoxOptionGen/OptionGenButton
 
+# ── 窗口 ──
+@onready var fullscreen_toggle: CheckButton  = $MainLayout/TabContainer/窗口/FullscreenRow/FullscreenToggle
+@onready var resolution_select: OptionButton = $MainLayout/TabContainer/窗口/ResolutionRow/ResolutionSelect
+@onready var apply_window_button: Button     = $MainLayout/TabContainer/窗口/ApplyRow/ApplyButton
+
 # ── 底部栏 ──
 @onready var save_button: Button         = $MainLayout/BottomBar/SaveButton
 @onready var back_button: Button         = $MainLayout/BottomBar/BackButton
@@ -59,6 +64,24 @@ extends Control
 
 var _is_first_run := false
 var _saved_snapshot := {}
+
+# 窗口设置预览状态
+var _window_pending := false
+var _prev_window := {}
+var _window_finish: Callable = Callable()
+
+# 可选分辨率（含画面比例）
+const RESOLUTIONS := [
+	{"w": 1280, "h": 720,  "ratio": "16:9"},
+	{"w": 1600, "h": 900,  "ratio": "16:9"},
+	{"w": 1920, "h": 1080, "ratio": "16:9"},
+	{"w": 2560, "h": 1440, "ratio": "16:9"},
+	{"w": 3840, "h": 2160, "ratio": "16:9"},
+	{"w": 1280, "h": 800,  "ratio": "16:10"},
+	{"w": 1680, "h": 1050, "ratio": "16:10"},
+	{"w": 1024, "h": 768,  "ratio": "4:3"},
+	{"w": 1280, "h": 960,  "ratio": "4:3"},
+]
 
 func _ready() -> void:
 	_is_first_run = ConfigManager.is_first_run()
@@ -73,7 +96,10 @@ func _ready() -> void:
 	max_context_slider.value_changed.connect(_on_max_context_changed)
 	builtin_key_toggle.toggled.connect(_on_builtin_key_toggled)
 	restore_body_button.pressed.connect(_on_restore_body_defaults)
+	fullscreen_toggle.toggled.connect(_on_fullscreen_toggled)
+	apply_window_button.pressed.connect(_on_apply_window)
 
+	_populate_resolutions()
 	_load_values()
 	_saved_snapshot = _take_snapshot()
 	_validate_all_bodies()
@@ -87,6 +113,12 @@ func _ready() -> void:
 
 func _load_values() -> void:
 	builtin_key_toggle.button_pressed = ConfigManager.get_value("use_builtin_key")
+
+	resolution_select.select(_find_resolution_index(
+		int(ConfigManager.get_value("window_width")),
+		int(ConfigManager.get_value("window_height"))))
+	fullscreen_toggle.button_pressed = ConfigManager.get_value("window_fullscreen")
+	_on_fullscreen_toggled(fullscreen_toggle.button_pressed)
 
 	chat_key_input.text   = ConfigManager.get_value("chat_api_key")
 	chat_url_input.text   = ConfigManager.get_value("chat_api_base_url")
@@ -160,6 +192,103 @@ func _update_slider_color(value: float) -> void:
 	# label 文字颜色同步
 	max_context_label.add_theme_color_override("font_color", color)
 
+func _on_fullscreen_toggled(enabled: bool) -> void:
+	resolution_select.disabled = enabled
+
+# ── 窗口设置：预览 + 5 秒确认 ────────────────────────────────
+
+func _selected_window_settings() -> Dictionary:
+	var res: Dictionary = RESOLUTIONS[clampi(resolution_select.selected, 0, RESOLUTIONS.size() - 1)]
+	return {"fullscreen": fullscreen_toggle.button_pressed, "w": res.w, "h": res.h}
+
+func _window_settings_changed() -> bool:
+	var sel := _selected_window_settings()
+	return sel.fullscreen != bool(ConfigManager.get_value("window_fullscreen")) \
+		or sel.w != int(ConfigManager.get_value("window_width")) \
+		or sel.h != int(ConfigManager.get_value("window_height"))
+
+func _on_apply_window() -> void:
+	_preview_window_settings()
+
+## 先应用窗口设置做预览，弹窗确认；5 秒无操作则自动还原
+func _preview_window_settings(after = null) -> void:
+	if _window_pending:
+		return
+	var sel := _selected_window_settings()
+	_prev_window = {
+		"fullscreen": bool(ConfigManager.get_value("window_fullscreen")),
+		"w": int(ConfigManager.get_value("window_width")),
+		"h": int(ConfigManager.get_value("window_height")),
+	}
+	_window_pending = true
+	_window_finish = Callable()
+	if after is Callable:
+		_window_finish = after
+	ConfigManager.apply_window(sel.fullscreen, sel.w, sel.h)
+	confirm_dialog.show_countdown("窗口设置已应用，是否保留？\n5 秒内无操作将自动还原。", 5.0)
+	if not confirm_dialog.confirmed.is_connected(_on_window_keep):
+		confirm_dialog.confirmed.connect(_on_window_keep, CONNECT_ONE_SHOT)
+	if not confirm_dialog.cancelled.is_connected(_on_window_revert):
+		confirm_dialog.cancelled.connect(_on_window_revert, CONNECT_ONE_SHOT)
+
+func _on_window_keep() -> void:
+	_disconnect_window_dialog()
+	if not _window_pending:
+		return
+	_window_pending = false
+	var sel := _selected_window_settings()
+	ConfigManager.set_value("window_fullscreen", sel.fullscreen)
+	ConfigManager.set_value("window_width", sel.w)
+	ConfigManager.set_value("window_height", sel.h)
+	_update_window_snapshot()
+	if not _window_finish.is_valid():
+		_set_status("✓ 窗口设置已保存")
+	_run_window_finish()
+
+func _on_window_revert() -> void:
+	_disconnect_window_dialog()
+	if not _window_pending:
+		return
+	_window_pending = false
+	ConfigManager.apply_window(_prev_window.fullscreen, _prev_window.w, _prev_window.h)
+	_restore_window_controls(_prev_window)
+	_update_window_snapshot()
+	if not _window_finish.is_valid():
+		_set_status("↩ 已还原窗口设置")
+	_run_window_finish()
+
+func _disconnect_window_dialog() -> void:
+	if confirm_dialog.confirmed.is_connected(_on_window_keep):
+		confirm_dialog.confirmed.disconnect(_on_window_keep)
+	if confirm_dialog.cancelled.is_connected(_on_window_revert):
+		confirm_dialog.cancelled.disconnect(_on_window_revert)
+
+func _restore_window_controls(prev: Dictionary) -> void:
+	fullscreen_toggle.set_pressed_no_signal(prev.fullscreen)
+	resolution_select.select(_find_resolution_index(prev.w, prev.h))
+	resolution_select.disabled = prev.fullscreen
+
+func _update_window_snapshot() -> void:
+	_saved_snapshot["fullscreen"] = fullscreen_toggle.button_pressed
+	_saved_snapshot["resolution"] = resolution_select.selected
+
+func _run_window_finish() -> void:
+	var cb := _window_finish
+	_window_finish = Callable()
+	if cb.is_valid():
+		cb.call()
+
+func _populate_resolutions() -> void:
+	resolution_select.clear()
+	for r in RESOLUTIONS:
+		resolution_select.add_item("%d × %d（%s）" % [r.w, r.h, r.ratio])
+
+func _find_resolution_index(w: int, h: int) -> int:
+	for i in RESOLUTIONS.size():
+		if RESOLUTIONS[i].w == w and RESOLUTIONS[i].h == h:
+			return i
+	return 2  # 默认 1920 × 1080
+
 func _on_fill_all() -> void:
 	var key := master_key_input.text.strip_edges()
 	if key.is_empty():
@@ -208,13 +337,18 @@ func _on_save() -> void:
 	_save_body_edit("tts_body_extra", tts_body_edit)
 	_save_body_edit("embed_body_extra", embed_body_edit)
 
+	# 窗口设置发生变化时，先应用预览并弹窗确认
+	if _window_settings_changed():
+		_preview_window_settings(_finish_save)
+	else:
+		_finish_save()
+
+func _finish_save() -> void:
 	if _is_first_run:
 		get_tree().change_scene_to_file("res://scenes/character_select/character_select.tscn")
 	else:
 		_saved_snapshot = _take_snapshot()
-		status_label.text = "✓ 已保存"
-		await get_tree().create_timer(3.0).timeout
-		status_label.text = ""
+		_set_status("✓ 已保存")
 
 func _on_skip() -> void:
 	ConfigManager.set_value("use_builtin_key", false)
@@ -255,6 +389,8 @@ func _take_snapshot() -> Dictionary:
 		"option_body": option_body_edit.text,
 		"tts_body":   tts_body_edit.text,
 		"embed_body": embed_body_edit.text,
+		"fullscreen": fullscreen_toggle.button_pressed,
+		"resolution": resolution_select.selected,
 	}
 
 func _has_unsaved_changes() -> bool:

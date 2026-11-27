@@ -656,6 +656,64 @@ size_flags_horizontal = 0
 theme_override_font_sizes/font_size = 35
 text = "📤 导出所选角色 ZIP"
 
+[node name="窗口" type="VBoxContainer" parent="MainLayout/TabContainer" unique_id=1849203631]
+visible = false
+layout_mode = 2
+theme_override_constants/separation = 20
+metadata/_tab_index = 4
+
+[node name="SectionDisplay" type="Label" parent="MainLayout/TabContainer/窗口" unique_id=1019203741]
+layout_mode = 2
+theme_override_font_sizes/font_size = 38
+text = "── 窗口显示 ──"
+
+[node name="FullscreenRow" type="HBoxContainer" parent="MainLayout/TabContainer/窗口" unique_id=2019304851]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="LabelFullscreen" type="Label" parent="MainLayout/TabContainer/窗口/FullscreenRow" unique_id=3019405971]
+layout_mode = 2
+theme_override_font_sizes/font_size = 35
+text = "全屏显示"
+
+[node name="FullscreenToggle" type="CheckButton" parent="MainLayout/TabContainer/窗口/FullscreenRow" unique_id=4019507081]
+layout_mode = 2
+theme_override_font_sizes/font_size = 35
+
+[node name="ResolutionRow" type="HBoxContainer" parent="MainLayout/TabContainer/窗口" unique_id=5019608191]
+layout_mode = 2
+theme_override_constants/separation = 16
+
+[node name="LabelResolution" type="Label" parent="MainLayout/TabContainer/窗口/ResolutionRow" unique_id=6019709301]
+layout_mode = 2
+theme_override_font_sizes/font_size = 35
+text = "分辨率（比例）"
+
+[node name="ResolutionSelect" type="OptionButton" parent="MainLayout/TabContainer/窗口/ResolutionRow" unique_id=7019810411]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 35
+
+[node name="ApplyRow" type="HBoxContainer" parent="MainLayout/TabContainer/窗口" unique_id=9019032631]
+layout_mode = 2
+alignment = 2
+
+[node name="ApplyButton" type="Button" parent="MainLayout/TabContainer/窗口/ApplyRow" unique_id=1129133741]
+custom_minimum_size = Vector2(240, 70)
+layout_mode = 2
+theme = ExtResource("3_tt6xx")
+theme_override_colors/font_color = Color(0.024737893, 0.024737883, 0.02473788, 1)
+theme_override_font_sizes/font_size = 35
+text = "✅ 应用"
+
+[node name="Hint" type="Label" parent="MainLayout/TabContainer/窗口" unique_id=8019921521]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.7490196, 0.7490196, 0.7490196, 1)
+theme_override_font_sizes/font_size = 26
+text = "窗口模式下使用所选分辨率；全屏时由系统决定实际分辨率。
+点击“应用”或“保存”后会弹窗确认，5 秒内无操作将自动还原。"
+autowrap_mode = 3
+
 [node name="ConfirmDialog" parent="." unique_id=1493927505 instance=ExtResource("10_confirm")]
 visible = false
 layout_mode = 1
