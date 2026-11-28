@@ -152,7 +152,7 @@ CABM2/
 | 平台 | 链接 |
 |------|------|
 | 📱 QQ群 | [979030803](https://qm.qq.com/q/v57eebfBHc) |
-| 📺 B站 | [@赏金月桂的爬行者](https://space.bilibili.com/3493140388382914) |
+| 📺 B站 | [@awaCollei](https://space.bilibili.com/3493140388382914) |
 
 
 ---

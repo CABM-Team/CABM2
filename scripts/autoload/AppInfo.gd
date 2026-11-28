@@ -3,6 +3,6 @@
 
 extends Node
 
-const VERSION := "beta-1128-1"
+const VERSION := "beta-1128-2"
 const APP_NAME := "cabm.r"
 const APP_FULL_NAME := "Code Afflatus & Beyond Matter"

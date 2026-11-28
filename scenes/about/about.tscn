@@ -90,7 +90,7 @@ uri = "https://qm.qq.com/q/v57eebfBHc"
 [node name="LinkButton2" type="LinkButton" parent="VBox/ContentScroll/Content"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 30
-text = "B站：@赏金月桂的爬行者"
+text = "B站：@awaCollei"
 uri = "https://space.bilibili.com/3493140388382914"
 
 [node name="HSeparator" type="HSeparator" parent="VBox/ContentScroll/Content"]

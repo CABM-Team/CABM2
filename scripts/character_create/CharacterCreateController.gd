@@ -619,7 +619,7 @@ func _handle_l2d_model_file(path: String) -> void:
 		return
 	_l2d_model = String(res.get("model", ""))
 	_l2d_info = res.get("info", { "motions": [], "expressions": [] })
-	_auto_fill_l2d(true)
+	_auto_fill_l2d()
 	_refresh_l2d_ui()
 	_rebuild_mood_table()
 	_preview_load_model()
@@ -627,39 +627,19 @@ func _handle_l2d_model_file(path: String) -> void:
 	_save_draft_json()
 	_show_toast("Live2D 模型已加载")
 
-## 自动填充默认动作与表情（覆盖已有为空/全部）
-func _auto_fill_l2d(fill_all: bool) -> void:
+## 自动填充默认动作，并把模型自带的全部表情逐条列出（表情名留空由用户填写）
+func _auto_fill_l2d() -> void:
 	var motions: Array = _l2d_info.get("motions", [])
 	if not motions.is_empty():
 		_l2d_default_motion = _rel_to_work(String(motions[0].get("file", "")))
 	var exps: Array = _l2d_info.get("expressions", [])
 	if exps.is_empty():
 		return
-	if _l2d_expressions.size() != _mood_rows.size():
-		_l2d_expressions.resize(_mood_rows.size())
-	var used: Array[int] = []
-	for i in _mood_rows.size():
-		if not fill_all and not String(_l2d_expressions[i]).is_empty():
-			continue
-		var mood_name := String(_mood_rows[i]["name"]).to_lower()
-		var picked := -1
-		for j in exps.size():
-			if used.has(j):
-				continue
-			var exp_name := String(exps[j].get("name", "")).to_lower()
-			if not mood_name.is_empty() and (exp_name.contains(mood_name) or mood_name.contains(exp_name)):
-				picked = j
-				break
-		if picked < 0:
-			for j in exps.size():
-				if not used.has(j):
-					picked = j
-					break
-		if picked >= 0:
-			used.append(picked)
-			_l2d_expressions[i] = _rel_to_work(String(exps[picked].get("file", "")))
-		else:
-			_l2d_expressions[i] = ""
+	_mood_rows.clear()
+	_l2d_expressions.clear()
+	for exp in exps:
+		_mood_rows.append({"name": "", "file": ""})
+		_l2d_expressions.append(_rel_to_work(String(exp.get("file", ""))))
 
 func _rel_to_work(abs_path: String) -> String:
 	if abs_path.is_empty():
@@ -731,6 +711,7 @@ func _make_mood_row(idx: int) -> HBoxContainer:
 
 	var name_edit := LineEdit.new()
 	name_edit.text = _mood_rows[idx]["name"]
+	name_edit.placeholder_text = "表情名"
 	name_edit.custom_minimum_size = Vector2(220, 40)
 	name_edit.add_theme_font_size_override("font_size", 32)
 	name_edit.text_changed.connect(func(t): _mood_rows[idx]["name"] = t; _save_draft_json())
