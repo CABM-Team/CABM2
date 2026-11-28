@@ -232,7 +232,10 @@ func load_sprite(sprite: Sprite2D, char_data: Dictionary, mood: String) -> void:
 			node.set_mood(int(mood) if not mood.is_empty() else 0)
 			return
 		# Live2D 不可用时回退普通立绘
+		print("[Live2D] 槽位 %d 的 Live2D 创建失败，回退普通立绘" % slot)
 		sprite.visible = true
+	elif Live2DCharacter.uses_live2d(char_data):
+		print("[Live2D] 角色 %s 使用 Live2D，但当前平台扩展不可用，回退普通立绘" % char_id)
 	# 该槽位不再是 Live2D 角色，清理旧节点
 	_remove_live2d(slot)
 	var candidates: Array[String] = []

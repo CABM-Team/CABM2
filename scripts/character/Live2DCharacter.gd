@@ -45,6 +45,8 @@ var _eye_found := false
 var _loaded := false
 
 ## GDCubism 扩展是否可用
+static var _probe_done := false
+
 static func is_available() -> bool:
 	return ClassDB.class_exists("GDCubismUserModel")
 
@@ -82,14 +84,23 @@ func load_character(char_data: Dictionary) -> bool:
 		_expressions = exps
 
 	var model_path := resolve_char_file(_char_id, String(l2d.get("model", "")))
-	if model_path.is_empty() or not is_available():
+	if model_path.is_empty():
+		print("[Live2D] 模型路径解析失败：id=%s model=%s" % [
+			_char_id, String(l2d.get("model", ""))
+		])
+		return false
+	if not is_available():
+		print("[Live2D] GDCubism 扩展不可用（ClassDB 中没有 GDCubismUserModel）")
+		_probe_extensions()
 		return false
 
 	var model_script = ClassDB.instantiate("GDCubismUserModel")
 	if model_script == null:
+		print("[Live2D] GDCubismUserModel 实例化失败")
 		return false
 	model = model_script as Node2D
 	if model == null:
+		print("[Live2D] GDCubismUserModel 不是 Node2D")
 		return false
 	model.name = "Live2DModel"
 	model.set("load_motions", true)
@@ -108,8 +119,11 @@ func load_character(char_data: Dictionary) -> bool:
 
 	var info = model.call("get_canvas_info")
 	if not (info is Dictionary) or not info.has("size_in_pixels"):
+		print("[Live2D] 模型加载失败（get_canvas_info 为空）：%s" % model_path)
+		_dump_model_dir(model_path)
 		clear_model()
 		return false
+	print("[Live2D] 模型加载成功：%s" % model_path)
 
 	_loaded = true
 	_measure_model()
@@ -123,6 +137,46 @@ func load_character(char_data: Dictionary) -> bool:
 
 func is_loaded() -> bool:
 	return _loaded and model != null and is_instance_valid(model)
+
+## 扩展不可用时打印已加载的 GDExtension 与 Cubism 相关类（只打印一次）
+static func _probe_extensions() -> void:
+	if _probe_done:
+		return
+	_probe_done = true
+	var mgr = Engine.get_singleton("GDExtensionManager")
+	if mgr != null and mgr.has_method("get_loaded_extensions"):
+		print("[Live2D] 已加载扩展：", mgr.call("get_loaded_extensions"))
+	else:
+		print("[Live2D] 无法获取 GDExtensionManager")
+	var names: Array = []
+	for c in ClassDB.get_class_list():
+		if String(c).to_lower().contains("cubism"):
+			names.append(c)
+	print("[Live2D] ClassDB 中的 Cubism 类：", names)
+	print("[Live2D] CosineCalculator 存在：", ClassDB.class_exists("CosineCalculator"))
+
+## 加载失败时输出模型目录信息，便于定位资源缺失
+func _dump_model_dir(model_path: String) -> void:
+	var dir_path := model_path.get_base_dir()
+	print("[Live2D] 模型目录：%s（存在=%s）" % [dir_path, DirAccess.dir_exists_absolute(dir_path)])
+	var dir := DirAccess.open(dir_path)
+	if dir == null:
+		print("[Live2D] 无法打开模型目录")
+		return
+	dir.list_dir_begin()
+	var entry := dir.get_next()
+	while entry != "":
+		var full := dir_path.path_join(entry)
+		var size := -1
+		if not dir.current_is_dir():
+			var f := FileAccess.open(full, FileAccess.READ)
+			if f != null:
+				size = f.get_length()
+				f.close()
+		print("[Live2D]   %s (%d)" % [entry, size])
+		entry = dir.get_next()
+	dir.list_dir_end()
+	print("[Live2D] model3.json 可读字节数=%d" % FileAccess.get_file_as_bytes(model_path).size())
 
 func clear_model() -> void:
 	if model != null and is_instance_valid(model):
